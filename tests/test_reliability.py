@@ -333,6 +333,89 @@ class HealthTests(TempHome):
             self.assertEqual(health.doctor(["codex", "claude"], DEFAULTS["models"], out=lines.append), 0)
 
 
+class ClaudeAccountTests(TempHome):
+    """A second Claude account (`claude-2`) takes over when the first one hits its usage limit."""
+
+    def save_token(self, name="claude-oauth-token-2", token="tok-2"):
+        path = self.home / name
+        path.write_text(token + "\n")
+        path.chmod(0o600)
+
+    def test_accounts_are_added_after_claude_only_when_a_token_is_saved(self):
+        names = ["codex", "grok", "claude"]
+        self.assertEqual(providers.expand(names), names)
+        self.save_token("claude-oauth-token-3", "")  # empty: not set up
+        self.assertEqual(providers.expand(names), names)
+        self.save_token()
+        self.save_token("claude-oauth-token-10", "tok-10")
+        self.assertEqual(providers.expand(names), ["codex", "grok", "claude", "claude-2", "claude-10"])
+        self.assertEqual(providers.expand(["claude", "codex"]), ["claude", "claude-2", "claude-10", "codex"])
+        self.assertEqual(providers.expand(["claude-2", "claude"]), ["claude-2", "claude", "claude-10"])
+        self.assertEqual(providers.expand(["codex", "grok"]), ["codex", "grok"])  # Claude left out on purpose
+
+    def test_names_and_models(self):
+        self.assertEqual(providers.label("claude-2"), "Claude 2")
+        self.assertEqual(providers.kind("claude-2"), "claude")
+        self.assertEqual(providers.kind("claude-1"), "claude-1")  # the first account is just "claude"
+        self.assertEqual(providers.model_for(DEFAULTS["models"], "claude-2"), DEFAULTS["models"]["claude"])
+        self.assertEqual(chain(["claude", "claude-2"]).models["claude-2"], DEFAULTS["models"]["claude"])
+        own = providers.Chain(["claude-2"], {"claude": "a", "claude-2": "b"})
+        self.assertEqual(own.models["claude-2"], "b")
+
+    def test_each_account_gets_only_its_own_token(self):
+        self.save_token("claude-oauth-token", "tok-1")
+        self.assertEqual(providers.agent_env("claude")["CLAUDE_CODE_OAUTH_TOKEN"], "tok-1")
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_OAUTH_TOKEN": "env-tok"}):
+            self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", providers.agent_env("claude-2"))
+            self.save_token()
+            self.assertEqual(providers.agent_env("claude-2")["CLAUDE_CODE_OAUTH_TOKEN"], "tok-2")
+            self.assertEqual(providers.agent_env()["CLAUDE_CODE_OAUTH_TOKEN"], "env-tok")
+
+    def test_second_account_takes_over_when_the_first_hits_its_limit(self):
+        self.save_token()
+        clock, seen = Clock(time.time()), []
+        limit = json.dumps({"is_error": True, "api_error_status": 429,
+                            "result": "Claude AI usage limit reached|%d" % int(clock() + 3600)})
+        ok = json.dumps({"is_error": False, "structured_output": OK})
+
+        def fake(cmd, stdin, cwd, timeout_s, provider=None):
+            seen.append((provider, providers.agent_env(provider).get("CLAUDE_CODE_OAUTH_TOKEN")))
+            return (1, limit, "") if provider == "claude" else (0, ok, "")
+
+        with mock.patch.object(providers, "run_process", side_effect=fake), \
+                mock.patch.object(providers, "find_bin", return_value="/bin/claude"):
+            c = chain(["claude", "claude-2"], clock, persist=True)
+            result = c.run(CALL)
+        self.assertEqual((result.provider, result.data), ("claude-2", OK))
+        self.assertEqual(seen, [("claude", None), ("claude-2", "tok-2")])
+        self.assertEqual(c.limit_notes, ["Claude"])
+        self.assertEqual(set(limits.active()), {"claude"})  # each account keeps its own limit
+
+    def test_account_without_a_token_never_runs_on_the_first_login(self):
+        with mock.patch.object(providers, "run_process") as run, \
+                mock.patch.object(providers, "find_bin", return_value="/bin/claude"):
+            with self.assertRaises(providers.SetupError):
+                providers.run_claude(CALL, "m", "claude-2")
+        run.assert_not_called()
+
+    def test_verify_avoids_every_account_of_the_provider_that_found_it(self):
+        self.assertEqual(chain(["claude", "claude-2", "codex"]).order(avoid={"claude"}),
+                         ["codex", "claude", "claude-2"])
+
+    def test_health(self):
+        with mock.patch.object(health, "find_bin", return_value="/bin/claude"), \
+                mock.patch.object(health, "run_process") as run:
+            h = health.check("claude-2")
+            run.assert_not_called()
+            self.assertEqual(h.status, "logged_out")
+            self.assertIn("claude-oauth-token-2", h.warning())
+            self.assertIn("Claude 2", h.warning())
+            self.save_token()
+            run.return_value = (0, '{"loggedIn": true, "authMethod": "oauth_token"}', "")
+            self.assertEqual(health.check("claude-2").status, "ok")
+            self.assertEqual(run.call_args.kwargs["provider"], "claude-2")
+
+
 class GhRetryTests(unittest.TestCase):
     NO_ROUTE = b'Get "https://api.github.com/x": dial tcp 20.207.73.85:443: connect: no route to host'
 

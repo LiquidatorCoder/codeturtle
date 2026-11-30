@@ -21,6 +21,7 @@ from . import TIERS
 from .config import DEFAULTS
 from .events import BadRequest, Request, from_event
 from .health import doctor
+from .providers import expand
 from .review import Reviewer, log
 
 
@@ -88,7 +89,7 @@ def main(argv: list[str]) -> int:
     if args.command == "action":
         return action()
     if args.command == "doctor":
-        return doctor(providers_arg(args.providers) or DEFAULTS["providers"], DEFAULTS["models"])
+        return doctor(expand(providers_arg(args.providers) or DEFAULTS["providers"]), DEFAULTS["models"])
     if args.command == "stats":
         from .stats import main as stats_main
         return stats_main(args.repo, max(1, min(args.prs, 100)), args.json)

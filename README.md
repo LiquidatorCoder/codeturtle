@@ -8,6 +8,8 @@ subscriptions already logged in on that Mac.
   the runner, or keeps failing with a temporary error (model at capacity, server error, network
   drop) after two retries. Each switch is shown on the PR. Any other failure (timeout, crash,
   unusable output) stops the review and says so on the PR.
+- **A second Claude account:** save its token and Claude 2 takes over when the first Claude account
+  hits its usage limit (see [Claude login on the runner](#claude-login-on-the-runner)).
 - **Health-checked:** every review first checks that each CLI is installed and logged in, and names
   a broken backup on the PR before it is needed (see [Provider health](#provider-health-12)).
 - **Three tiers:** `fast`, `normal`, `full`. Picked automatically, or forced with a label or comment.
@@ -345,6 +347,24 @@ The runners are LaunchAgents in your login session, so Claude normally uses its 
 that fails under the runner, run `claude setup-token` and save the token to
 `~/.codeturtle/claude-oauth-token` (mode 600). codeturtle passes it as `CLAUDE_CODE_OAUTH_TOKEN`.
 
+### A second Claude account (1.7)
+
+To fall back to another Claude subscription when the first one hits its usage limit, sign in to that
+account, run `claude setup-token` and save the token to `~/.codeturtle/claude-oauth-token-2`
+(mode 600). If that account has its own config folder, `CLAUDE_CONFIG_DIR=<folder> claude setup-token`
+signs in there without touching your main login.
+
+- Every review then adds `claude-2` (shown as "Claude 2") right after `claude`, with Claude's model,
+  in any repo whose `providers` list has `claude`. No repo config change is needed.
+- It runs only with its own saved token, never with the first account's login. Without the file
+  nothing changes.
+- Each account keeps its own remembered usage limit in `limits.json`, so the first account is tried
+  again once its limit resets.
+- Verification treats both accounts as one provider: a finding written by Claude is re-checked by
+  another provider first.
+- More accounts work the same way (`claude-oauth-token-3` → `claude-3`). To place an account
+  elsewhere in the order, or give it its own model, name it in `providers` and `models`.
+
 ## Linux runner hosts
 
 The workflow runs on `[self-hosted, ci-pool]`, so CI Turtle may route a review to a remote
@@ -355,7 +375,8 @@ a Linux host needs, for the runner user:
 - `codex`, `claude` and `grok` in `~/.local/bin`, `~/.grok/bin` or `/usr/local/bin`: runner jobs
   start in a non-login shell, so rc files and nvm are not loaded.
 - The same subscription logins: `codex login`, `grok login`, and `claude setup-token` saved to
-  `~/.codeturtle/claude-oauth-token` (mode 600). There is no keychain on Linux.
+  `~/.codeturtle/claude-oauth-token` (mode 600), plus `claude-oauth-token-2` for a second Claude
+  account. There is no keychain on Linux.
 
 Each host has its own review slots and `limits.json`, so `CODETURTLE_MAX_PARALLEL` and remembered
 usage limits are per host. The security model above applies to every host: any CI job running as
