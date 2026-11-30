@@ -14,7 +14,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from . import limits
-from .providers import SETUP_RE, MissingCLI, ProviderError, find_bin, label, parse_json, run_process
+from .providers import (
+    SETUP_RE, MissingCLI, ProviderError, account_token, claude_token_file, find_bin, kind, label, model_for,
+    parse_json, run_process,
+)
 
 STATUS_COMMAND = {
     "codex": ["login", "status"],
@@ -42,10 +45,13 @@ class Health:
         return self.status in ("missing", "logged_out")
 
     def fix(self) -> str:
+        name = kind(self.provider)
         if self.status == "missing":
-            name = self.provider
             return f"install the {name} CLI on the runner host or set `CODETURTLE_{name.upper()}_BIN`"
-        return FIX.get(self.provider, f"log in to {self.provider} on the runner host")
+        if name != self.provider and name == "claude":
+            return ("run `claude setup-token` on the runner host while signed in to that account and save "
+                    f"the token to `~/.codeturtle/{claude_token_file(self.provider).name}` (mode 600)")
+        return FIX.get(name, f"log in to {self.provider} on the runner host")
 
     def warning(self) -> str:
         """The note shown on the PR for a broken provider."""
@@ -58,20 +64,23 @@ def _first_line(text: str) -> str:
 
 
 def check(provider: str) -> Health:
-    if provider not in STATUS_COMMAND:
+    cli = kind(provider)
+    if cli not in STATUS_COMMAND:
         return Health(provider, "unknown", "no health check for this provider")
     try:
-        binary = find_bin(provider)
+        binary = find_bin(cli)
     except MissingCLI as e:
         return Health(provider, "missing", str(e))
+    if cli != provider and not account_token(provider):
+        return Health(provider, "logged_out", f"no token saved in {claude_token_file(provider)}")
     with tempfile.TemporaryDirectory(prefix="codeturtle-health-") as tmp:
         try:
-            code, out, err = run_process([binary, *STATUS_COMMAND[provider]], "", tmp, TIMEOUT_S)
+            code, out, err = run_process([binary, *STATUS_COMMAND[cli]], "", tmp, TIMEOUT_S, provider=provider)
         except ProviderError:
             return Health(provider, "unknown", f"status check timed out after {TIMEOUT_S}s")
         except OSError as e:
             return Health(provider, "unknown", f"status check could not start: {e}")
-    if provider == "claude":
+    if cli == "claude":
         data = parse_json(out) or {}
         if data.get("loggedIn") is True:
             return Health(provider, "ok", f"logged in ({data.get('authMethod') or 'unknown method'})")
@@ -104,7 +113,7 @@ def doctor(providers: list[str], models: dict, out=print) -> int:
     state = {"ok": "ok", "missing": "NOT INSTALLED", "logged_out": "NOT LOGGED IN", "unknown": "unknown"}
     for name in providers:
         h = results[name]
-        line = f"{label(name):<{width}}  {models.get(name, ''):<18} {state[h.status]}"
+        line = f"{label(name):<{width}}  {model_for(models, name):<18} {state[h.status]}"
         if h.detail:
             line += f" — {h.detail}"
         out(line)

@@ -18,7 +18,7 @@ from .config import CONFIG_PATH, DEFAULTS, matches_any, merge
 from .diff import FileChange, chunk_files, render_diff
 from .events import Request
 from .progress import Progress
-from .providers import AllLimited, Call, Chain, ProviderError, Unavailable, kill_all, label
+from .providers import AllLimited, Call, Chain, ProviderError, Unavailable, expand, kill_all, kind, label
 from .result import ResultWriter, finding_id, iso, with_ids
 from .tiers import TierDecision, combine, floor_tier, is_production, is_sensitive, label_override, raise_floor
 
@@ -166,7 +166,7 @@ class Reviewer:
         author = (pr.get("user") or {}).get("login") or ""
         if req.trigger == "pull_request" and not author_allowed(author, self.cfg.get("authors")):
             return f"PR author {author or 'unknown'} is not in the config's authors list (comment /review to review it anyway)"
-        providers = self.providers_override or self.cfg["providers"]
+        providers = expand(self.providers_override or self.cfg["providers"])
         self.check_providers(providers)
         self.chain = Chain(
             providers, self.cfg["models"], log=log,
@@ -565,7 +565,7 @@ class Reviewer:
                                    wait=False, avoid=avoid, full_result=True)
                 verdicts = verify.by_id(result.data["verdicts"])
                 ver.provider = f"{label(result.provider)} ({result.model})"
-                ver.same_provider = result.provider in avoid
+                ver.same_provider = kind(result.provider) in {kind(n) for n in avoid}
                 if check_security:
                     confirmed, rep.leads, rep.rejected = security.apply_verdicts(candidates, result.data["verdicts"])
                     rep.verified = True

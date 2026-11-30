@@ -1,5 +1,8 @@
 """Headless runs of the Codex, Grok and Claude CLIs, and the fallback chain.
 
+More Claude accounts can back up the first one: provider `claude-2` (`claude-3`, ...) runs the same
+CLI with the token saved in `<state dir>/claude-oauth-token-2`, and keeps its own usage limit.
+
 The chain moves on to the next provider when one hits its usage limit, can't authenticate on
 this runner, or keeps failing with a temporary error (capacity, server error, network) after a
 couple of retries. Each switch is shown on the PR. Any other failure (timeout, crash, unusable
@@ -9,6 +12,7 @@ output) stops the review, so an unknown problem is never hidden behind a fallbac
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import re
@@ -60,6 +64,9 @@ ENV_KEEP = {
     "__CF_USER_TEXT_ENCODING", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN",
 }
 LABELS = {"codex": "Codex", "grok": "Grok", "claude": "Claude"}
+# A further Claude account: "claude-2", "claude-3", ... ("claude" is the first one).
+ACCOUNT_RE = re.compile(r"claude-([2-9]|[1-9]\d+)")
+TOKEN_FILE_RE = re.compile(r"claude-oauth-token-([2-9]|[1-9]\d+)")
 
 # A provider failing with a temporary error is tried again after each of these waits, then skipped.
 TRANSIENT_DELAYS_S = (20, 60)
@@ -88,8 +95,19 @@ def pause(seconds: float) -> None:
         raise ProviderError("stopped while waiting to retry")
 
 
+def kind(name: str) -> str:
+    """The CLI a provider runs: "claude" for every Claude account, else the name itself."""
+    return "claude" if ACCOUNT_RE.fullmatch(name) else name
+
+
 def label(name: str) -> str:
-    return LABELS.get(name, name)
+    m = ACCOUNT_RE.fullmatch(name)
+    return f"Claude {m.group(1)}" if m else LABELS.get(name, name)
+
+
+def model_for(models: dict, name: str) -> str:
+    """A provider's model: its own entry, else its CLI's (a second Claude account uses Claude's)."""
+    return models.get(name) or models.get(kind(name), "")
 
 
 class LimitHit(Exception):
@@ -151,15 +169,52 @@ class Result:
     data: dict
 
 
-def claude_token_file() -> Path:
-    return state_dir() / "claude-oauth-token"
+def claude_token_file(name: str = "claude") -> Path:
+    """Where a Claude account's token is saved: `claude-oauth-token`, `claude-oauth-token-2`, ..."""
+    m = ACCOUNT_RE.fullmatch(name)
+    return state_dir() / ("claude-oauth-token" + (f"-{m.group(1)}" if m else ""))
 
 
-def agent_env() -> dict:
-    """Minimal environment for the CLIs: no GitHub token or runner secrets reach the model."""
+def account_token(name: str) -> str:
+    """The saved token of a further Claude account ("" when there is none)."""
+    try:
+        return claude_token_file(name).read_text().strip()
+    except OSError:
+        return ""
+
+
+def claude_accounts() -> list[str]:
+    """The further Claude accounts set up on this host: `claude-N` for each saved token file."""
+    try:
+        files = [p for p in state_dir().iterdir() if TOKEN_FILE_RE.fullmatch(p.name)]
+    except OSError:
+        return []
+    numbers = sorted(int(TOKEN_FILE_RE.fullmatch(p.name).group(1)) for p in files)
+    return [f"claude-{n}" for n in numbers if account_token(f"claude-{n}")]
+
+
+def expand(names: list[str]) -> list[str]:
+    """The configured providers plus the further Claude accounts set up on this host, right after
+    `claude`, so a review moves on to the next account when the first one hits its usage limit."""
+    names = list(dict.fromkeys(names))
+    if "claude" not in names:
+        return names
+    i = names.index("claude") + 1
+    return names[:i] + [a for a in claude_accounts() if a not in names] + names[i:]
+
+
+def agent_env(provider: str | None = None) -> dict:
+    """Minimal environment for the CLIs: no GitHub token or runner secrets reach the model.
+    A further Claude account gets only its own saved token, never the first account's login."""
     env = {k: v for k, v in os.environ.items() if k in ENV_KEEP}
     extra = [os.path.expanduser(p) for p in EXTRA_PATH]
     env["PATH"] = ":".join(dict.fromkeys(env.get("PATH", "").split(":") + extra))
+    if provider and ACCOUNT_RE.fullmatch(provider):
+        env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+        token = account_token(provider)
+        if token:
+            env["CLAUDE_CODE_OAUTH_TOKEN"] = token
+        return env
     token_file = claude_token_file()
     if "CLAUDE_CODE_OAUTH_TOKEN" not in env and token_file.is_file():
         env["CLAUDE_CODE_OAUTH_TOKEN"] = token_file.read_text().strip()
@@ -175,11 +230,12 @@ def find_bin(name: str) -> str:
     return found
 
 
-def run_process(cmd: list[str], stdin: str, cwd: str, timeout_s: int) -> tuple[int, str, str]:
+def run_process(cmd: list[str], stdin: str, cwd: str, timeout_s: int,
+                provider: str | None = None) -> tuple[int, str, str]:
     proc = subprocess.Popen(
         cmd,
         cwd=cwd,
-        env=agent_env(),
+        env=agent_env(provider),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -300,7 +356,11 @@ def run_grok(call: Call, model: str) -> dict | None:
     return data
 
 
-def run_claude(call: Call, model: str) -> dict | None:
+def run_claude(call: Call, model: str, name: str = "claude") -> dict | None:
+    """One Claude call; `name` picks the account ("claude", "claude-2", ...)."""
+    who = label(name)
+    if name != "claude" and not account_token(name):
+        raise SetupError(f"{who}: no token saved in {claude_token_file(name)}")
     schema = (SCHEMA_DIR / f"{call.schema}.schema.json").read_text()
     cmd = [
         find_bin("claude"), "-p", "--restricted", "--strict-mcp-config", "--disable-slash-commands",
@@ -308,19 +368,19 @@ def run_claude(call: Call, model: str) -> dict | None:
         "--output-format", "json", "--json-schema", schema,
         "--tools", "Read,Grep,Glob" if call.read_repo else "",
     ]
-    code, out, err = run_process(cmd, call.prompt, call.cwd, call.timeout_s)
+    code, out, err = run_process(cmd, call.prompt, call.cwd, call.timeout_s, provider=name)
     payload = parse_json(out) or {}
     if payload.get("is_error") or code != 0:
         status = payload.get("api_error_status")
         result = str(payload.get("result", ""))
         if status == 429:
-            raise LimitHit(f"Claude: HTTP 429 {tail(result, 200)}", limits.parse_reset(result))
-        check_limit("claude", result, tail(err, 4000))
+            raise LimitHit(f"{who}: HTTP 429 {tail(result, 200)}", limits.parse_reset(result))
+        check_limit(name, result, tail(err, 4000))
         if status in (401, 403):
-            raise SetupError(f"Claude: HTTP {status} {tail(result, 200)}")
+            raise SetupError(f"{who}: HTTP {status} {tail(result, 200)}")
         if isinstance(status, int) and status >= 500:
-            raise TransientError(f"Claude: HTTP {status} {tail(result, 200)}")
-        classify("claude", result, tail(err, 4000))
+            raise TransientError(f"{who}: HTTP {status} {tail(result, 200)}")
+        classify(name, result, tail(err, 4000))
         raise ProviderError(f"claude exited {code}: {tail(result) or tail(err)}")
     data = payload.get("structured_output")
     if not isinstance(data, dict):
@@ -329,6 +389,16 @@ def run_claude(call: Call, model: str) -> dict | None:
 
 
 RUNNERS = {"codex": run_codex, "grok": run_grok, "claude": run_claude}
+
+
+def runner_for(name: str):
+    """The function that runs `name`, or None. A further Claude account runs Claude's runner."""
+    if name in RUNNERS:
+        return RUNNERS[name]
+    base = RUNNERS.get(kind(name))
+    if base is run_claude:
+        return functools.partial(run_claude, name=name)
+    return base
 
 
 def valid(schema: str, data: dict | None) -> bool:
@@ -375,12 +445,17 @@ class Chain:
     wait_until: float | None = None  # the one wait for a reset this review may do (shared by passes)
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)  # passes may run in parallel
 
+    def __post_init__(self):
+        # A further Claude account without its own model entry uses Claude's.
+        self.models = {**{n: model_for(self.models, n) for n in self.providers}, **self.models}
+
     # ---- running a call ----------------------------------------------------------------------
 
     def run(self, call: Call, wait: bool = True, avoid=()) -> Result:
         """Run `call` on the best available provider. `wait=False` never waits for a reset (for a
         step that has its own fallback). Providers in `avoid` go after the other healthy ones, for
-        an independent check by a different model; they are still used when no other can run."""
+        an independent check by a different model; they are still used when no other can run.
+        Another account of an avoided provider runs the same model, so it is avoided too."""
         rounds = 0
         while True:
             for name in self.order(avoid):
@@ -402,7 +477,9 @@ class Chain:
 
         def rank(name: str) -> tuple:
             health = 2 if name in self.broken else 1 if self.remembered.get(name, 0) > now else 0
-            return health, name in avoid, self.providers.index(name)
+            return health, kind(name) in avoided, self.providers.index(name)
+
+        avoided = {kind(n) for n in avoid}
 
         return sorted((n for n in self.providers if not self._skipped(n)), key=rank)
 
@@ -416,7 +493,8 @@ class Chain:
 
     def _attempt(self, name: str, call: Call) -> Result | None:
         """Result, or None when this provider is out for the rest of the review."""
-        if name not in RUNNERS:
+        run = runner_for(name)
+        if run is None:
             raise ProviderError(f"unknown provider {name!r}")
         model = self.models[name]
         attempt = unusable = temporary = 0
@@ -428,7 +506,7 @@ class Chain:
             with self.lock:
                 self.calls += 1
             try:
-                data = RUNNERS[name](call, model)
+                data = run(call, model)
             except LimitHit as hit:
                 self.log(f"[{call.kind}] {hit}")
                 self._mark_limited(name, hit)
