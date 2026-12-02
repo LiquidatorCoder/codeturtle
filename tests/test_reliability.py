@@ -369,7 +369,10 @@ class ClaudeAccountTests(TempHome):
             self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", providers.agent_env("claude-2"))
             self.save_token()
             self.assertEqual(providers.agent_env("claude-2")["CLAUDE_CODE_OAUTH_TOKEN"], "tok-2")
-            self.assertEqual(providers.agent_env()["CLAUDE_CODE_OAUTH_TOKEN"], "env-tok")
+            self.assertEqual(providers.agent_env("claude")["CLAUDE_CODE_OAUTH_TOKEN"], "env-tok")
+            # Another provider's CLI never sees a Claude login.
+            for other in (None, "codex", "grok"):
+                self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", providers.agent_env(other))
 
     def test_second_account_takes_over_when_the_first_hits_its_limit(self):
         self.save_token()

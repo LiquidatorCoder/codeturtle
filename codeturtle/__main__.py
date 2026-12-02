@@ -7,6 +7,11 @@
     python3 -m codeturtle stats --repo owner/name [--prs 50]     # how often findings get addressed
     python3 -m codeturtle fleet [--mode sync|pr|check]          # keep every repo's workflow current
     python3 -m codeturtle release [--dry-run]                    # tag __version__, move the major tag
+    python3 -m codeturtle credentials seed [--only codex,grok,claude] [--device-auth]
+                                                                  # sign in once for every runner
+    python3 -m codeturtle credentials refresh [--force codex,grok] [--check]
+                                                                  # the credentials workflow's job
+    python3 -m codeturtle tools                                   # install the pinned model CLIs here
 """
 
 from __future__ import annotations
@@ -17,7 +22,7 @@ import os
 import signal
 import sys
 
-from . import TIERS
+from . import TIERS, credentials
 from .config import DEFAULTS
 from .events import BadRequest, Request, from_event
 from .health import doctor
@@ -33,6 +38,16 @@ def providers_arg(value: str | None) -> list[str] | None:
 def action() -> int:
     # A cancelled job gets SIGTERM: exit through `finally` so the progress comment is removed.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    # The job's provider logins, out of the environment before anything else runs; their folder is
+    # deleted on the way out.
+    credentials.from_environment(log)
+    try:
+        return _action()
+    finally:
+        credentials.deactivate()
+
+
+def _action() -> int:
     name = os.environ["GITHUB_EVENT_NAME"]
     with open(os.environ["GITHUB_EVENT_PATH"]) as fh:
         event = json.load(fh)
@@ -85,9 +100,30 @@ def main(argv: list[str]) -> int:
     fleet.add_argument("--json", action="store_true", help="print the outcome as JSON")
     rel = sub.add_parser("release", help="tag __version__ and point the major tag (v1) at the newest release")
     rel.add_argument("--dry-run", action="store_true", help="print the plan; tag nothing")
+    creds = sub.add_parser("credentials", help="provider logins shared by every runner (README, \"Provider logins\")")
+    creds_sub = creds.add_subparsers(dest="credentials_command", required=True)
+    seed = creds_sub.add_parser("seed", help="sign in once and save the logins as secrets of the codeturtle repo")
+    seed.add_argument("--only", help="comma-separated: codex, grok, claude (default: all three)")
+    seed.add_argument("--device-auth", action="store_true", help="sign in with a device code (no local browser)")
+    seed.add_argument("--repo", default=credentials.ACTION_REPO, help=argparse.SUPPRESS)
+    refresh = creds_sub.add_parser("refresh", help="refresh what is due and give every codeturtle repo the access tokens")
+    refresh.add_argument("--force", default="", help="refresh now even if not due: codex, grok or codex,grok")
+    refresh.add_argument("--check", action="store_true", help="only report how long each login has left")
+    refresh.add_argument("--owner", action="append", help="only this user's or organization's repos")
+    refresh.add_argument("--repo", action="append", help="only owner/name; repeat for several")
+    sub.add_parser("tools", help="install the pinned Codex, Grok and Claude CLIs on this host")
     args = parser.parse_args(argv)
     if args.command == "action":
         return action()
+    if args.command == "credentials":
+        if args.credentials_command == "seed":
+            return credentials.seed_main(providers_arg(args.only), args.device_auth, args.repo)
+        return credentials.refresh_main(providers_arg(args.force), args.owner, args.repo, args.check)
+    if args.command == "tools":
+        from .tools import main as tools_main
+        return tools_main()
+    # A terminal run can bring the logins too (for a test); without them it uses this machine's.
+    credentials.from_environment()
     if args.command == "doctor":
         return doctor(expand(providers_arg(args.providers) or DEFAULTS["providers"]), DEFAULTS["models"])
     if args.command == "stats":

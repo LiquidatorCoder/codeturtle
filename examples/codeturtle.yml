@@ -48,9 +48,10 @@ jobs:
         startsWith(github.event.comment.body, '/review') &&
         contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
       github.event_name == 'workflow_dispatch'
-    # Any pool runner, the Mac or a Linux x64 host (CI Turtle routes `ci-pool` jobs): codeturtle is
-    # plain Python and the model CLIs; each host needs them installed and logged in (README). No size
-    # label: a runner must carry every listed label, and CI Turtle treats an unsized job as small.
+    # Any pool runner, the Mac or a Linux host (CI Turtle routes `ci-pool` jobs). A host needs only
+    # python3 and gh: codeturtle installs its pinned model CLIs once per host, and the logins come
+    # with the job (README, "Provider logins"). No size label: a runner must carry every listed
+    # label, and CI Turtle treats an unsized job as small.
     runs-on: [self-hosted, ci-pool]
     timeout-minutes: 120
     concurrency:
@@ -58,3 +59,6 @@ jobs:
       cancel-in-progress: true
     steps:
       - uses: LiquidatorCoder/codeturtle@v1
+        with:
+          # Set in every codeturtle repository by the codeturtle repo's `credentials` workflow.
+          credentials: ${{ secrets.CODETURTLE_CREDENTIALS }}
