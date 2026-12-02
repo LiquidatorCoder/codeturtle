@@ -25,7 +25,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import limits, state_dir
+from . import credentials, limits, state_dir, tools
 
 SCHEMA_DIR = Path(__file__).resolve().parent.parent / "schemas"
 
@@ -61,8 +61,11 @@ TRANSIENT_RE = re.compile(
 EXTRA_PATH = ["~/.local/bin", "~/.grok/bin", "/opt/homebrew/bin", "/usr/local/bin"]
 ENV_KEEP = {
     "HOME", "USER", "LOGNAME", "PATH", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TERM",
-    "__CF_USER_TEXT_ENCODING", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN",
+    "__CF_USER_TEXT_ENCODING", "CODEX_HOME", "GROK_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN",
 }
+# Where each CLI finds its login. A CLI gets only its own, never another provider's.
+LOGIN_VARS = {"codex": {"CODEX_HOME"}, "grok": {"GROK_HOME"},
+              "claude": {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"}}
 LABELS = {"codex": "Codex", "grok": "Grok", "claude": "Claude"}
 # A further Claude account: "claude-2", "claude-3", ... ("claude" is the first one).
 ACCOUNT_RE = re.compile(r"claude-([2-9]|[1-9]\d+)")
@@ -176,7 +179,11 @@ def claude_token_file(name: str = "claude") -> Path:
 
 
 def account_token(name: str) -> str:
-    """The saved token of a further Claude account ("" when there is none)."""
+    """The token of a further Claude account ("" when there is none): from the job's logins when it
+    has them, else saved on this host."""
+    job = credentials.active()
+    if job:
+        return job.claude_token(name)
     try:
         return claude_token_file(name).read_text().strip()
     except OSError:
@@ -184,7 +191,11 @@ def account_token(name: str) -> str:
 
 
 def claude_accounts() -> list[str]:
-    """The further Claude accounts set up on this host: `claude-N` for each saved token file."""
+    """The further Claude accounts: `claude-N` for each one in the job's logins (or, without them,
+    each token file saved on this host)."""
+    job = credentials.active()
+    if job:
+        return job.claude_accounts()
     try:
         files = [p for p in state_dir().iterdir() if TOKEN_FILE_RE.fullmatch(p.name)]
     except OSError:
@@ -204,25 +215,45 @@ def expand(names: list[str]) -> list[str]:
 
 
 def agent_env(provider: str | None = None) -> dict:
-    """Minimal environment for the CLIs: no GitHub token or runner secrets reach the model.
-    A further Claude account gets only its own saved token, never the first account's login."""
+    """Minimal environment for the CLIs: no GitHub token or runner secrets reach the model, and each
+    CLI sees only its own login. With the job's logins (CODETURTLE_CREDENTIALS) every CLI uses its
+    own private folder from them and nothing of the host's; a further Claude account gets only its
+    own token, never the first account's login."""
     env = {k: v for k, v in os.environ.items() if k in ENV_KEEP}
     extra = [os.path.expanduser(p) for p in EXTRA_PATH]
     env["PATH"] = ":".join(dict.fromkeys(env.get("PATH", "").split(":") + extra))
-    if provider and ACCOUNT_RE.fullmatch(provider):
+    cli = kind(provider) if provider else ""
+    for var in set().union(*LOGIN_VARS.values()) - LOGIN_VARS.get(cli, set()):
+        env.pop(var, None)
+    job = credentials.active()
+    if job:
+        for var in LOGIN_VARS.get(cli, set()):
+            env.pop(var, None)
+        if cli in LOGIN_VARS:
+            env.update(job.env_for(provider))
+    elif provider and ACCOUNT_RE.fullmatch(provider):
         env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
         token = account_token(provider)
         if token:
             env["CLAUDE_CODE_OAUTH_TOKEN"] = token
-        return env
-    token_file = claude_token_file()
-    if "CLAUDE_CODE_OAUTH_TOKEN" not in env and token_file.is_file():
-        env["CLAUDE_CODE_OAUTH_TOKEN"] = token_file.read_text().strip()
+    elif cli == "claude":
+        token_file = claude_token_file()
+        if "CLAUDE_CODE_OAUTH_TOKEN" not in env and token_file.is_file():
+            env["CLAUDE_CODE_OAUTH_TOKEN"] = token_file.read_text().strip()
+    if cli == "claude":
+        env["DISABLE_AUTOUPDATER"] = "1"  # the pinned binary stays the pinned binary
     return env
 
 
 def find_bin(name: str) -> str:
+    """The CLI to run: `CODETURTLE_<NAME>_BIN` if set, else the pinned version (downloaded once per
+    host), else, with `CODETURTLE_CLIS=path`, whatever is on PATH."""
     override = os.environ.get(f"CODETURTLE_{name.upper()}_BIN")
+    if not override and tools.use_pinned() and name in tools.PINS:
+        try:
+            return tools.ensure(name, log=lambda m: print(m, flush=True))
+        except tools.ToolError as e:
+            raise MissingCLI(f"{label(name)}: {e}") from None
     found = override or shutil.which(name, path=agent_env()["PATH"])
     if not found or not (os.path.isfile(found) and os.access(found, os.X_OK)):
         where = f"at {found}" if found else "on PATH"
@@ -319,7 +350,7 @@ def run_codex(call: Call, model: str) -> dict | None:
             "--output-schema", str(SCHEMA_DIR / f"{call.schema}.schema.json"),
             "-o", str(last), "--json", "-",
         ]
-        code, out, err = run_process(cmd, call.prompt, call.cwd, call.timeout_s)
+        code, out, err = run_process(cmd, call.prompt, call.cwd, call.timeout_s, provider="codex")
         errors = []
         for line in out.splitlines():
             event = parse_json(line) or {}
@@ -343,7 +374,7 @@ def run_grok(call: Call, model: str) -> dict | None:
         "--cwd", call.cwd, "--permission-mode", "plan", "--disable-web-search",
         "--json-schema", schema,
     ]
-    code, out, err = run_process(cmd, call.prompt, call.cwd, call.timeout_s)
+    code, out, err = run_process(cmd, call.prompt, call.cwd, call.timeout_s, provider="grok")
     payload = parse_json(out) or {}
     data = payload.get("structuredOutput")
     if not isinstance(data, dict):
@@ -360,7 +391,8 @@ def run_claude(call: Call, model: str, name: str = "claude") -> dict | None:
     """One Claude call; `name` picks the account ("claude", "claude-2", ...)."""
     who = label(name)
     if name != "claude" and not account_token(name):
-        raise SetupError(f"{who}: no token saved in {claude_token_file(name)}")
+        where = f"the {credentials.BUNDLE_SECRET} secret" if credentials.active() else str(claude_token_file(name))
+        raise SetupError(f"{who}: no token in {where}")
     schema = (SCHEMA_DIR / f"{call.schema}.schema.json").read_text()
     cmd = [
         find_bin("claude"), "-p", "--restricted", "--strict-mcp-config", "--disable-slash-commands",

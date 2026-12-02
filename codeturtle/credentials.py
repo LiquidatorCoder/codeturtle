@@ -1,0 +1,618 @@
+"""Provider logins that come with the job instead of living on the runner host.
+
+A review can land on any pool host, so codeturtle never relies on a host's own `codex login`,
+`grok login` or saved Claude token. The logins live in one place and reach each job as a secret:
+
+- **Where they live.** The long-lived parts are Actions secrets of LiquidatorCoder/codeturtle:
+  `CODETURTLE_CODEX_LOGIN` (Codex's `auth.json`), `CODETURTLE_GROK_LOGIN` (Grok's `auth.json`) and
+  `CODETURTLE_CLAUDE_TOKENS` (`claude setup-token` tokens, one per account).
+  `python3 -m codeturtle credentials seed` signs in once, in throwaway folders, and saves them.
+- **Who refreshes them.** Codex and Grok rotate their refresh tokens: two machines refreshing the same
+  login log each other out. Only the `credentials` workflow ever refreshes (`credentials refresh`,
+  every two hours, one run at a time); it saves each rotated login back straight away.
+- **What a job gets.** The workflow then writes `CODETURTLE_CREDENTIALS` to every repository with the
+  codeturtle workflow: access tokens only (Codex's lasts 10 days, Grok's 6 hours, Claude's a year),
+  never a refresh token, so a job can't rotate anything. The action passes it in; `activate` writes
+  each CLI's login into a private folder for this job (deleted at the end) and each CLI is pointed
+  at its own folder only (`CODEX_HOME`, `GROK_HOME`, `CLAUDE_CONFIG_DIR`).
+"""
+
+from __future__ import annotations
+
+import atexit
+import base64
+import contextlib
+import datetime as dt
+import getpass
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from . import __version__
+
+BUNDLE_ENV = BUNDLE_SECRET = "CODETURTLE_CREDENTIALS"
+SOURCES = {"codex": "CODETURTLE_CODEX_LOGIN", "grok": "CODETURTLE_GROK_LOGIN",
+           "claude": "CODETURTLE_CLAUDE_TOKENS"}
+ACTION_REPO = "LiquidatorCoder/codeturtle"
+WORKFLOW = "credentials.yml"
+BUNDLE_VERSION = 1
+
+# Codex's own refresh request (codex-rs/login/src/auth/manager.rs).
+CODEX_TOKEN_URL = "https://auth.openai.com/oauth/token"
+CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
+# Refresh while plenty is left, so a broken refresh workflow leaves days (Codex) or hours (Grok)
+# to notice before reviews stop: Codex tokens last 10 days, Grok's 6 hours, the workflow runs every 2.
+REFRESH_BELOW_S = {"codex": 7 * 86400, "grok": 5 * 3600}
+HTTP_TIMEOUT_S = 45
+SEED_HELP = "run `python3 -m codeturtle credentials seed` where you can sign in"
+
+
+class CredentialError(Exception):
+    """A login could not be read, refreshed or saved. Never carries a token."""
+
+
+def now() -> float:
+    return time.time()
+
+
+def iso(ts: float) -> str:
+    return dt.datetime.fromtimestamp(ts, dt.timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def parse_iso(text: str) -> float | None:
+    with contextlib.suppress(ValueError, TypeError, AttributeError):
+        return dt.datetime.fromisoformat(str(text).replace("Z", "+00:00")).timestamp()
+    return None
+
+
+def jwt_exp(token: str) -> float | None:
+    """A JWT's `exp` claim (no signature check: only used to decide when to refresh)."""
+    try:
+        part = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        return float(claims["exp"])
+    except (IndexError, ValueError, KeyError, TypeError):
+        return None
+
+
+# ---- the logins as the CLIs store them -----------------------------------------------------------
+
+
+def codex_tokens(login: dict) -> dict:
+    tokens = (login or {}).get("tokens") or {}
+    if not isinstance(tokens, dict) or not tokens.get("access_token"):
+        raise CredentialError("the Codex login has no access token (sign in with ChatGPT, not an API key)")
+    return tokens
+
+
+def grok_entry(login: dict) -> tuple[str, dict]:
+    """Grok's `auth.json` maps a scope (`https://auth.x.ai::<client>`) to one login: the one with a key."""
+    for scope, entry in (login or {}).items():
+        if isinstance(entry, dict) and entry.get("key"):
+            return scope, entry
+    raise CredentialError("the Grok login has no key")
+
+
+def expiry(provider: str, login: dict) -> float | None:
+    if provider == "codex":
+        return jwt_exp(codex_tokens(login)["access_token"])
+    _, entry = grok_entry(login)
+    return jwt_exp(entry["key"]) or parse_iso(entry.get("expires_at"))
+
+
+# ---- the bundle a job gets ------------------------------------------------------------------------
+
+
+def make_bundle(codex: dict | None, grok: dict | None, claude: dict | None) -> dict:
+    """What every repository's CODETURTLE_CREDENTIALS holds: access tokens, never a refresh token."""
+    bundle: dict = {"version": BUNDLE_VERSION, "issued_at": iso(now())}
+    if codex:
+        t = codex_tokens(codex)
+        bundle["codex"] = {"id_token": t.get("id_token") or "", "access_token": t["access_token"],
+                           "account_id": t.get("account_id") or "", "expires_at": expiry("codex", codex)}
+    if grok:
+        scope, entry = grok_entry(grok)
+        bundle["grok"] = {"scope": scope, "entry": {k: v for k, v in entry.items() if k != "refresh_token"},
+                          "expires_at": expiry("grok", grok)}
+    tokens = {k: v.strip() for k, v in (claude or {}).items() if isinstance(v, str) and v.strip()}
+    if tokens:
+        bundle["claude"] = tokens
+    return bundle
+
+
+def parse_bundle(text: str) -> dict:
+    try:
+        bundle = json.loads(text)
+    except json.JSONDecodeError:
+        raise CredentialError(f"{BUNDLE_SECRET} is not JSON") from None
+    if not isinstance(bundle, dict) or bundle.get("version") != BUNDLE_VERSION:
+        raise CredentialError(f"{BUNDLE_SECRET} is not a version {BUNDLE_VERSION} credentials bundle")
+    codex, grok, claude = bundle.get("codex"), bundle.get("grok"), bundle.get("claude", {})
+    if "codex" in bundle and not (isinstance(codex, dict) and isinstance(codex.get("access_token"), str)
+                                  and codex["access_token"]):
+        raise CredentialError(f"{BUNDLE_SECRET}: the Codex entry has no access token")
+    if "grok" in bundle and not (isinstance(grok, dict) and isinstance(grok.get("scope"), str)
+                                 and isinstance(grok.get("entry"), dict) and isinstance(grok["entry"].get("key"), str)
+                                 and grok["entry"]["key"]):
+        raise CredentialError(f"{BUNDLE_SECRET}: the Grok entry has no key")
+    if not isinstance(claude, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in claude.items()):
+        raise CredentialError(f"{BUNDLE_SECRET}: the Claude entry is not a map of accounts to tokens")
+    for name in ("codex", "grok"):
+        if "expires_at" in (bundle.get(name) or {}) and not isinstance(bundle[name]["expires_at"], (int, float, type(None))):
+            raise CredentialError(f"{BUNDLE_SECRET}: the {name} expiry is not a number")
+    return bundle
+
+
+def secret_strings(obj) -> list[str]:
+    """Every token-like string inside a login or bundle, for the runner to mask in logs."""
+    found: list[str] = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(v, str) and len(v) >= 16 and (
+                    k in ("key", "id_token", "access_token", "refresh_token") or k.startswith("claude")):
+                found.append(v)
+            elif isinstance(v, (dict, list)):
+                found += secret_strings(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            found += secret_strings(v)
+    return found
+
+
+def mask(values: list[str]) -> None:
+    """Ask the Actions runner to hide each value from the log (also when printed alone)."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    for value in dict.fromkeys(values):
+        for line in value.splitlines():
+            if line.strip():
+                print(f"::add-mask::{line.strip()}", flush=True)
+
+
+# ---- a job's logins -------------------------------------------------------------------------------
+
+
+class Job:
+    """This job's logins, each written into its own private folder for one CLI."""
+
+    def __init__(self, bundle: dict, root: Path, error: str = ""):
+        self.bundle = bundle
+        self.root = root
+        self.error = error  # why the secret could not be used, if it couldn't
+
+    @classmethod
+    def create(cls, bundle: dict, parent: str | None = None, error: str = "") -> Job:
+        root = Path(tempfile.mkdtemp(prefix="codeturtle-logins-", dir=parent))
+        root.chmod(0o700)
+        job = cls(bundle, root, error)
+        try:
+            job._write()
+        except BaseException:
+            job.cleanup()  # never leave a half-written folder of tokens behind
+            raise
+        return job
+
+    def _file(self, path: Path, data: dict) -> None:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            json.dump(data, fh)
+
+    def _write(self) -> None:
+        codex = self.bundle.get("codex")
+        if codex:
+            # No refresh token, and refreshed "now": Codex uses the access token as it is and never
+            # tries to rotate the shared login (it can't: it has nothing to rotate with).
+            self._file(self.home("codex") / "auth.json", {
+                "auth_mode": "chatgpt", "OPENAI_API_KEY": None, "last_refresh": iso(now()),
+                "tokens": {"id_token": codex.get("id_token", ""), "access_token": codex["access_token"],
+                           "refresh_token": "", "account_id": codex.get("account_id", "")},
+            })
+        grok = self.bundle.get("grok")
+        if grok:
+            self._file(self.home("grok") / "auth.json", {grok["scope"]: grok["entry"]})
+        for name in self.claude_accounts(include_first=True):
+            self.home(name).mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def home(self, provider: str) -> Path:
+        return self.root / provider
+
+    def claude_accounts(self, include_first: bool = False) -> list[str]:
+        """The further Claude accounts in the bundle (`claude-2`, ...), in number order."""
+        names = [n for n in (self.bundle.get("claude") or {}) if n.startswith("claude-") and n[7:].isdigit()]
+        names.sort(key=lambda n: int(n[7:]))
+        return (["claude"] if include_first else []) + names
+
+    def claude_token(self, name: str) -> str:
+        return (self.bundle.get("claude") or {}).get(name, "")
+
+    def has(self, provider: str) -> bool:
+        if provider == "codex" or provider == "grok":
+            return bool(self.bundle.get(provider))
+        return bool(self.claude_token(provider))
+
+    def expires_at(self, provider: str) -> float | None:
+        entry = self.bundle.get(provider)
+        return entry.get("expires_at") if isinstance(entry, dict) else None
+
+    def problem(self, provider: str) -> tuple[str, str]:
+        """("", "") when the provider's login is here and current; else (missing|expired, why)."""
+        if self.error:
+            return "missing", self.error
+        if not self.has(provider):
+            return "missing", f"no login for it in the {BUNDLE_SECRET} secret"
+        exp = self.expires_at(provider)
+        if exp and exp <= now():
+            return "expired", f"its token in {BUNDLE_SECRET} expired at {iso(exp)}"
+        return "", ""
+
+    def env_for(self, provider: str) -> dict:
+        """The login settings of one CLI: its own folder (and token), nothing of the others'."""
+        if provider in ("codex", "grok"):
+            return {f"{provider.upper()}_HOME": str(self.home(provider))}
+        env = {"CLAUDE_CONFIG_DIR": str(self.home(provider))}
+        token = self.claude_token(provider)
+        if token:
+            env["CLAUDE_CODE_OAUTH_TOKEN"] = token
+        return env
+
+    def cleanup(self) -> None:
+        shutil.rmtree(self.root, ignore_errors=True)
+
+
+_JOB: Job | None = None
+
+
+def active() -> Job | None:
+    return _JOB
+
+
+def activate(text: str, parent: str | None = None, log=print) -> Job:
+    """Use the logins in `text` (the secret) for this process. An unusable secret still activates,
+    with no logins, so every provider reports why instead of quietly using the host's logins."""
+    global _JOB
+    deactivate()
+    try:
+        bundle, error = parse_bundle(text), ""
+    except CredentialError as e:
+        bundle, error = {}, str(e)
+        log(f"Provider logins: {e}")
+    mask(secret_strings(bundle))
+    _JOB = Job.create(bundle, parent, error)
+    atexit.register(deactivate)  # the folder goes even when the caller forgets
+    return _JOB
+
+
+def deactivate() -> None:
+    global _JOB
+    if _JOB:
+        _JOB.cleanup()
+    _JOB = None
+
+
+def from_environment(log=print) -> Job | None:
+    """Take CODETURTLE_CREDENTIALS out of this process's environment (so no child process inherits
+    it) and use it. Without it, the host's own logins are used as before."""
+    text = os.environ.pop(BUNDLE_ENV, "").strip()
+    if not text:
+        return None
+    return activate(text, os.environ.get("RUNNER_TEMP") or None, log)
+
+
+# ---- refreshing (the credentials workflow only) ---------------------------------------------------
+
+
+def _post(url: str, data: dict, form: bool) -> dict:
+    body = urllib.parse.urlencode(data).encode() if form else json.dumps(data).encode()
+    headers = {"Content-Type": "application/x-www-form-urlencoded" if form else "application/json",
+               "Accept": "application/json", "User-Agent": f"codeturtle/{__version__}"}
+    host = urllib.parse.urlparse(url).netloc
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, body, headers), timeout=HTTP_TIMEOUT_S) as resp:
+            return json.loads(resp.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        # Only the error code: a body is never echoed, in case it carries a token.
+        code = ""
+        with contextlib.suppress(Exception):
+            err = json.loads(e.read() or b"{}")
+            code = err.get("error") if isinstance(err.get("error"), str) else (err.get("error") or {}).get("code", "")
+        raise CredentialError(f"{host} refused the refresh: HTTP {e.code} {str(code)[:60]}".rstrip()) from None
+    except (OSError, ValueError) as e:
+        raise CredentialError(f"could not reach {host}: {type(e).__name__}") from None
+
+
+def refresh_codex(login: dict) -> dict:
+    """Codex's own refresh request. The answer's refresh token replaces the old one, which is now spent."""
+    tokens = codex_tokens(login)
+    if not tokens.get("refresh_token"):
+        raise CredentialError(f"the Codex login has no refresh token; {SEED_HELP}")
+    got = _post(CODEX_TOKEN_URL, {"client_id": CODEX_CLIENT_ID, "grant_type": "refresh_token",
+                                  "refresh_token": tokens["refresh_token"]}, form=False)
+    if not isinstance(got.get("access_token"), str) or not got["access_token"]:
+        raise CredentialError("auth.openai.com answered without an access token")
+    new = json.loads(json.dumps(login))
+    for key in ("id_token", "access_token", "refresh_token"):
+        if isinstance(got.get(key), str) and got[key]:
+            new["tokens"][key] = got[key]
+    new["last_refresh"] = iso(now())
+    return new
+
+
+def _token_endpoint(issuer: str) -> str:
+    parsed = urllib.parse.urlparse(issuer)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise CredentialError("the Grok login's issuer is not an https URL")
+    url = issuer.rstrip("/") + "/.well-known/openid-configuration"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": f"codeturtle/{__version__}"})
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as resp:
+            endpoint = json.loads(resp.read()).get("token_endpoint", "")
+    except (OSError, ValueError) as e:
+        raise CredentialError(f"could not read {parsed.netloc}'s OpenID configuration: {type(e).__name__}") from None
+    if urllib.parse.urlparse(endpoint).scheme != "https" or urllib.parse.urlparse(endpoint).netloc != parsed.netloc:
+        raise CredentialError(f"{parsed.netloc} names a token endpoint on another host")
+    return endpoint
+
+
+def refresh_grok(login: dict) -> dict:
+    """A standard OpenID refresh against the issuer Grok signed in with."""
+    scope, entry = grok_entry(login)
+    if not entry.get("refresh_token"):
+        raise CredentialError(f"the Grok login has no refresh token; {SEED_HELP}")
+    if not entry.get("oidc_issuer") or not entry.get("oidc_client_id"):
+        raise CredentialError("the Grok login does not name its issuer and client")
+    got = _post(_token_endpoint(entry["oidc_issuer"]), {
+        "grant_type": "refresh_token", "refresh_token": entry["refresh_token"],
+        "client_id": entry["oidc_client_id"]}, form=True)
+    if not isinstance(got.get("access_token"), str) or not got["access_token"]:
+        raise CredentialError("the Grok issuer answered without an access token")
+    fresh = dict(entry)
+    fresh["key"] = got["access_token"]
+    if isinstance(got.get("refresh_token"), str) and got["refresh_token"]:
+        fresh["refresh_token"] = got["refresh_token"]
+    t = now()
+    exp = jwt_exp(got["access_token"]) or t + float(got.get("expires_in") or 3600)
+    fresh["create_time"], fresh["expires_at"] = iso(t), iso(exp)
+    new = dict(login)
+    new[scope] = fresh
+    return new
+
+
+REFRESHERS = {"codex": refresh_codex, "grok": refresh_grok}
+
+
+def set_secret(repo: str, name: str, value: str) -> None:
+    from . import github
+    github.gh(["secret", "set", name, "--repo", repo], stdin=value)
+
+
+def _load_source(name: str) -> dict | None:
+    text = os.environ.get(SOURCES[name], "").strip()
+    if not text:
+        return None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        raise CredentialError(f"the {SOURCES[name]} secret is not JSON; {SEED_HELP}") from None
+    if not isinstance(data, dict):
+        raise CredentialError(f"the {SOURCES[name]} secret is not a JSON object; {SEED_HELP}")
+    return data
+
+
+def _left(exp: float | None) -> str:
+    if not exp:
+        return "unknown expiry"
+    s = exp - now()
+    if s <= 0:
+        return "EXPIRED"
+    return f"{s / 86400:.1f} days left" if s >= 86400 else f"{s / 3600:.1f} hours left"
+
+
+def refresh_main(force: list[str] | None = None, owners: list[str] | None = None,
+                 repos: list[str] | None = None, check: bool = False, out=print) -> int:
+    """Refresh what is due, save rotated logins back, and give every codeturtle repository the
+    access tokens. Run by the `credentials` workflow, never by a review."""
+    from . import fleet, github
+    force = [f for f in (force or []) if f]
+    unknown = [f for f in force if f not in REFRESHERS]
+    if unknown:
+        out(f"credentials: can't force {', '.join(unknown)}; only {', '.join(REFRESHERS)} refresh")
+        return 2
+    problems: list[str] = []
+    logins: dict[str, dict | None] = {}
+    for name in SOURCES:
+        try:
+            logins[name] = _load_source(name)
+        except CredentialError as e:
+            logins[name] = None
+            problems.append(str(e))
+    mask([s for login in logins.values() for s in secret_strings(login)])
+    lines = []
+    for name, refresh in REFRESHERS.items():
+        login = logins[name]
+        if not login:
+            lines.append(f"- {name}: not set up ({SOURCES[name]} is empty; {SEED_HELP})")
+            continue
+        try:
+            exp = expiry(name, login)
+        except CredentialError as e:
+            problems.append(f"{name}: {e}")
+            logins[name] = None
+            continue
+        due = name in force or not exp or exp - now() < REFRESH_BELOW_S[name]
+        if not due or check:
+            lines.append(f"- {name}: {_left(exp)}{' (refresh due)' if due else ''}")
+            continue
+        try:
+            # Prove the login can be saved before spending its refresh token: rewrite it unchanged.
+            set_secret(ACTION_REPO, SOURCES[name], json.dumps(login))
+        except github.GitHubError as e:
+            problems.append(f"{name}: not refreshed, because {SOURCES[name]} can't be saved "
+                            f"({fleet._short(str(e))}); give CODETURTLE_FLEET_TOKEN Secrets read/write")
+            lines.append(f"- {name}: refresh SKIPPED, {_left(exp)}")
+            continue
+        try:
+            new = refresh(login)
+        except CredentialError as e:
+            problems.append(f"{name}: {e}")
+            lines.append(f"- {name}: refresh FAILED, {_left(exp)}")
+            continue
+        mask(secret_strings(new))
+        try:
+            set_secret(ACTION_REPO, SOURCES[name], json.dumps(new))
+        except github.GitHubError as e:
+            # The old refresh token is spent and the new one could not be kept: sign in again.
+            problems.append(f"{name}: refreshed, but saving the new login to {SOURCES[name]} failed "
+                            f"({fleet._short(str(e))}); the login is lost, {SEED_HELP} --only {name}")
+        logins[name] = new
+        lines.append(f"- {name}: refreshed, {_left(expiry(name, new))}")
+    claude = logins.get("claude") or {}
+    lines.append(f"- claude: {len(claude)} account(s)" if claude else
+                 f"- claude: not set up ({SOURCES['claude']} is empty; {SEED_HELP})")
+    out("Logins:\n" + "\n".join(lines))
+    if check:
+        return 1 if problems else 0
+    bundle = make_bundle(logins.get("codex"), logins.get("grok"), claude)
+    if set(bundle) <= {"version", "issued_at"}:
+        problems.append(f"no provider is set up; {SEED_HELP}")
+    else:
+        text = json.dumps(bundle, separators=(",", ":"))
+        try:
+            fleet.identity()
+            targets = fleet.discover(owners or [], repos or [])
+        except (fleet.FleetError, github.GitHubError) as e:
+            targets = []
+            problems.append(f"could not list the repositories: {e}")
+        done = 0
+        for repo in targets:
+            name = fleet.label(repo.slug) if repo.private else repo.slug
+            try:
+                set_secret(repo.slug, BUNDLE_SECRET, text)
+                done += 1
+            except github.GitHubError as e:
+                err = fleet._short(str(e)).replace(repo.slug, name)
+                problems.append(f"{name}: could not set {BUNDLE_SECRET} ({err})")
+        out(f"\n{BUNDLE_SECRET} written to {done} of {len(targets)} repositories.")
+    for p in problems:
+        out(f"::error::{p}" if os.environ.get("GITHUB_ACTIONS") == "true" else f"error: {p}")
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a") as fh:
+            fh.write("Logins:\n" + "\n".join(lines) + "\n" + "".join(f"\n- ⚠️ {p}" for p in problems) + "\n")
+    return 1 if problems else 0
+
+
+# ---- seeding (once, on a machine where you can sign in) ------------------------------------------
+
+
+@contextlib.contextmanager
+def _scratch_home(prefix: str):
+    path = Path(tempfile.mkdtemp(prefix=prefix))
+    path.chmod(0o700)
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _sign_in(cmd: list[str], env: dict) -> None:
+    code = subprocess.run(cmd, env=env).returncode
+    if code != 0:
+        raise CredentialError(f"`{Path(cmd[0]).name} {' '.join(cmd[1:])}` exited {code}")
+
+
+def seed_codex(device: bool, binary: str) -> dict:
+    """A new Codex sign-in of its own (its own refresh token), not a copy of this machine's login."""
+    with _scratch_home("codeturtle-codex-seed-") as home:
+        (home / "config.toml").write_text('cli_auth_credentials_store = "file"\n')
+        _sign_in([binary, "login", *(["--device-auth"] if device else [])], {**os.environ, "CODEX_HOME": str(home)})
+        try:
+            login = json.loads((home / "auth.json").read_text())
+        except (OSError, ValueError):
+            raise CredentialError("Codex signed in but wrote no auth.json") from None
+    if not codex_tokens(login).get("refresh_token"):
+        raise CredentialError("the Codex login has no refresh token (sign in with ChatGPT)")
+    return login
+
+
+def seed_grok(device: bool, binary: str) -> dict:
+    with _scratch_home("codeturtle-grok-seed-") as home:
+        _sign_in([binary, "login", *(["--device-auth"] if device else [])], {**os.environ, "GROK_HOME": str(home)})
+        try:
+            login = json.loads((home / "auth.json").read_text())
+        except (OSError, ValueError):
+            raise CredentialError("Grok signed in but wrote no auth.json") from None
+    scope, entry = grok_entry(login)
+    if not entry.get("refresh_token"):
+        raise CredentialError("the Grok login has no refresh token")
+    return {scope: entry}
+
+
+def seed_claude(ask=getpass.getpass, say=print, confirm=input) -> dict:
+    """`claude setup-token` tokens never rotate, so the ones saved on this machine can be shared."""
+    from .providers import ACCOUNT_RE, TOKEN_FILE_RE, claude_token_file
+    from . import state_dir
+    saved = {}
+    if claude_token_file().is_file():
+        saved["claude"] = claude_token_file().read_text().strip()
+    with contextlib.suppress(OSError):
+        for p in state_dir().iterdir():
+            m = TOKEN_FILE_RE.fullmatch(p.name)
+            if m and p.read_text().strip():
+                saved[f"claude-{m.group(1)}"] = p.read_text().strip()
+    if saved and confirm(f"Use the {len(saved)} Claude token(s) saved in {state_dir()}? [Y/n] ").strip().lower() in ("", "y", "yes"):
+        return saved
+    tokens, n = {}, 1
+    say("Paste a `claude setup-token` token for each Claude account (empty to finish).")
+    while True:
+        name = "claude" if n == 1 else f"claude-{n}"
+        token = ask(f"Claude account {n} token: ").strip()
+        if not token:
+            return tokens
+        if not (name == "claude" or ACCOUNT_RE.fullmatch(name)) or any(c.isspace() for c in token):
+            say("That does not look like a token; try again.")
+            continue
+        tokens[name] = token
+        n += 1
+
+
+def seed_main(only: list[str] | None = None, device: bool = False, repo: str = ACTION_REPO,
+              out=print) -> int:
+    from . import github
+    from .providers import MissingCLI, find_bin
+    names = [n for n in (only or list(SOURCES)) if n]
+    unknown = [n for n in names if n not in SOURCES]
+    if unknown:
+        out(f"credentials seed: unknown provider(s) {', '.join(unknown)}; expected {', '.join(SOURCES)}")
+        return 2
+    failed = 0
+    for name in names:
+        out(f"\n== {name} ==")
+        try:
+            if name == "codex":
+                value = seed_codex(device, find_bin("codex"))
+            elif name == "grok":
+                value = seed_grok(device, find_bin("grok"))
+            else:
+                value = seed_claude()
+                if not value:
+                    out("No Claude token given; skipped.")
+                    continue
+            set_secret(repo, SOURCES[name], json.dumps(value))
+            out(f"Saved to the {SOURCES[name]} secret of {repo}.")
+        except (CredentialError, MissingCLI, github.GitHubError) as e:
+            failed += 1
+            out(f"{name}: {e}")
+    try:
+        github.gh(["workflow", "run", WORKFLOW, "--repo", repo])
+        out(f"\nStarted the {WORKFLOW} workflow: every codeturtle repository gets the logins in a minute.")
+    except github.GitHubError as e:
+        out(f"\nCould not start the {WORKFLOW} workflow ({e}); it runs every two hours anyway.")
+    return 1 if failed else 0

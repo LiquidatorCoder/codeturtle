@@ -8,12 +8,13 @@ it is needed. `python3 -m codeturtle doctor` prints the same check.
 
 from __future__ import annotations
 
+import os
 import re
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
-from . import limits
+from . import credentials, limits, tools
 from .providers import (
     SETUP_RE, MissingCLI, ProviderError, account_token, claude_token_file, find_bin, kind, label, model_for,
     parse_json, run_process,
@@ -31,6 +32,13 @@ FIX = {
     "claude": "run `claude setup-token` on the runner host and save the token to "
               "`~/.codeturtle/claude-oauth-token` (mode 600)",
 }
+# The same, for a job that brings its own logins (CODETURTLE_CREDENTIALS).
+SHARED_FIX = {
+    "missing": f"{credentials.SEED_HELP} (README, \"Provider logins\")",
+    "expired": f"the `credentials` workflow in {credentials.ACTION_REPO} has not refreshed it: check its "
+               f"last run (Actions → credentials), or {credentials.SEED_HELP}",
+    "logged_out": f"its saved login was refused; {credentials.SEED_HELP}",
+}
 LOGGED_IN_RE = re.compile(r"\blogged in\b", re.IGNORECASE)
 
 
@@ -47,7 +55,17 @@ class Health:
     def fix(self) -> str:
         name = kind(self.provider)
         if self.status == "missing":
+            override = f"CODETURTLE_{name.upper()}_BIN"
+            if os.environ.get(override):
+                return f"fix or remove `{override}`: it does not point at an executable {name} CLI"
+            if tools.use_pinned() and name in tools.PINS:
+                return (f"the pinned {name} CLI could not be installed on this runner ({self.detail}); "
+                        f"set `CODETURTLE_{name.upper()}_BIN` to use another one")
             return f"install the {name} CLI on the runner host or set `CODETURTLE_{name.upper()}_BIN`"
+        job = credentials.active()
+        if job:
+            why, _ = job.problem(self.provider)
+            return SHARED_FIX[why or "logged_out"]
         if name != self.provider and name == "claude":
             return ("run `claude setup-token` on the runner host while signed in to that account and save "
                     f"the token to `~/.codeturtle/{claude_token_file(self.provider).name}` (mode 600)")
@@ -67,11 +85,17 @@ def check(provider: str) -> Health:
     cli = kind(provider)
     if cli not in STATUS_COMMAND:
         return Health(provider, "unknown", "no health check for this provider")
+    # The login first: no point downloading a CLI that has no login to run with.
+    job = credentials.active()
+    if job:
+        why, detail = job.problem(provider)
+        if why:
+            return Health(provider, "logged_out", detail)
     try:
         binary = find_bin(cli)
     except MissingCLI as e:
         return Health(provider, "missing", str(e))
-    if cli != provider and not account_token(provider):
+    if not job and cli != provider and not account_token(provider):
         return Health(provider, "logged_out", f"no token saved in {claude_token_file(provider)}")
     with tempfile.TemporaryDirectory(prefix="codeturtle-health-") as tmp:
         try:
