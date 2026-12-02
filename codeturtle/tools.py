@@ -172,6 +172,13 @@ def ensure(cli: str, log=print) -> str:
     if target.is_file() and os.access(target, os.X_OK):
         return str(target)
     version, asset = asset_for(cli)
+    try:
+        return _install(cli, version, asset, target, log)
+    except (OSError, tarfile.TarError) as e:
+        raise ToolError(f"could not install {cli} {version}: {e}") from e
+
+
+def _install(cli: str, version: str, asset: Asset, target: Path, log) -> str:
     with _lock(target.parent.parent / f".{version}.lock"):
         if target.is_file() and os.access(target, os.X_OK):
             return str(target)  # another job on this host installed it while we waited
@@ -182,7 +189,7 @@ def ensure(cli: str, log=print) -> str:
             try:
                 got = _download(asset.url, raw)
             except OSError as e:
-                raise ToolError(f"could not download {cli} {version}: {e}") from e
+                raise ToolError(f"could not download {cli} {version}: {e}") from e  # not a disk problem
             if got != asset.sha256:
                 raise ToolError(f"{cli} {version} download does not match its pinned SHA-256 "
                                 f"(got {got[:12]}…, want {asset.sha256[:12]}…); not installed")

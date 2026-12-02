@@ -134,12 +134,19 @@ def parse_bundle(text: str) -> dict:
         raise CredentialError(f"{BUNDLE_SECRET} is not JSON") from None
     if not isinstance(bundle, dict) or bundle.get("version") != BUNDLE_VERSION:
         raise CredentialError(f"{BUNDLE_SECRET} is not a version {BUNDLE_VERSION} credentials bundle")
-    if "codex" in bundle and not (bundle["codex"] or {}).get("access_token"):
+    codex, grok, claude = bundle.get("codex"), bundle.get("grok"), bundle.get("claude", {})
+    if "codex" in bundle and not (isinstance(codex, dict) and isinstance(codex.get("access_token"), str)
+                                  and codex["access_token"]):
         raise CredentialError(f"{BUNDLE_SECRET}: the Codex entry has no access token")
-    if "grok" in bundle and not ((bundle["grok"] or {}).get("entry") or {}).get("key"):
+    if "grok" in bundle and not (isinstance(grok, dict) and isinstance(grok.get("scope"), str)
+                                 and isinstance(grok.get("entry"), dict) and isinstance(grok["entry"].get("key"), str)
+                                 and grok["entry"]["key"]):
         raise CredentialError(f"{BUNDLE_SECRET}: the Grok entry has no key")
-    if not isinstance(bundle.get("claude", {}), dict):
-        raise CredentialError(f"{BUNDLE_SECRET}: the Claude entry is not a map of accounts")
+    if not isinstance(claude, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in claude.items()):
+        raise CredentialError(f"{BUNDLE_SECRET}: the Claude entry is not a map of accounts to tokens")
+    for name in ("codex", "grok"):
+        if "expires_at" in (bundle.get(name) or {}) and not isinstance(bundle[name]["expires_at"], (int, float, type(None))):
+            raise CredentialError(f"{BUNDLE_SECRET}: the {name} expiry is not a number")
     return bundle
 
 
@@ -185,7 +192,11 @@ class Job:
         root = Path(tempfile.mkdtemp(prefix="codeturtle-logins-", dir=parent))
         root.chmod(0o700)
         job = cls(bundle, root, error)
-        job._write()
+        try:
+            job._write()
+        except BaseException:
+            job.cleanup()  # never leave a half-written folder of tokens behind
+            raise
         return job
 
     def _file(self, path: Path, data: dict) -> None:
@@ -438,6 +449,14 @@ def refresh_main(force: list[str] | None = None, owners: list[str] | None = None
         due = name in force or not exp or exp - now() < REFRESH_BELOW_S[name]
         if not due or check:
             lines.append(f"- {name}: {_left(exp)}{' (refresh due)' if due else ''}")
+            continue
+        try:
+            # Prove the login can be saved before spending its refresh token: rewrite it unchanged.
+            set_secret(ACTION_REPO, SOURCES[name], json.dumps(login))
+        except github.GitHubError as e:
+            problems.append(f"{name}: not refreshed, because {SOURCES[name]} can't be saved "
+                            f"({fleet._short(str(e))}); give CODETURTLE_FLEET_TOKEN Secrets read/write")
+            lines.append(f"- {name}: refresh SKIPPED, {_left(exp)}")
             continue
         try:
             new = refresh(login)

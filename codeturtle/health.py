@@ -8,6 +8,7 @@ it is needed. `python3 -m codeturtle doctor` prints the same check.
 
 from __future__ import annotations
 
+import os
 import re
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -54,6 +55,9 @@ class Health:
     def fix(self) -> str:
         name = kind(self.provider)
         if self.status == "missing":
+            override = f"CODETURTLE_{name.upper()}_BIN"
+            if os.environ.get(override):
+                return f"fix or remove `{override}`: it does not point at an executable {name} CLI"
             if tools.use_pinned() and name in tools.PINS:
                 return (f"the pinned {name} CLI could not be installed on this runner ({self.detail}); "
                         f"set `CODETURTLE_{name.upper()}_BIN` to use another one")

@@ -84,6 +84,34 @@ class ToolTests(unittest.TestCase):
         self.assertIn("SHA-256", str(ctx.exception))
         self.assertFalse(tools.installed_path("grok").exists())
 
+    def test_download_hashes_exactly_what_it_writes(self):
+        payload = b"x" * (3 * tools.CHUNK + 7)
+
+        class Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                self.close()
+
+        dest = self.dir / "dl"
+        with mock.patch("urllib.request.urlopen", return_value=Resp(payload)) as urlopen:
+            digest = tools._download("https://example.test/cli", dest)
+        self.assertEqual(digest, hashlib.sha256(payload).hexdigest())
+        self.assertEqual(dest.read_bytes(), payload)
+        self.assertIn("codeturtle/", urlopen.call_args.args[0].get_header("User-agent"))
+
+    def test_a_disk_problem_is_a_tool_error(self):
+        self.pin("grok", b"x")
+        self.serve(b"x")
+        with mock.patch("os.replace", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(tools.ToolError) as ctx:
+                tools.ensure("grok", log=lambda m: None)
+        self.assertIn("No space left", str(ctx.exception))
+        with mock.patch("os.replace", side_effect=PermissionError(13, "Permission denied")):
+            with self.assertRaises(providers.MissingCLI):
+                providers.find_bin("grok")
+
     def test_unsupported_host(self):
         with self.assertRaises(tools.ToolError):
             tools.asset_for("claude", "freebsd-x64")

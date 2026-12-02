@@ -123,6 +123,28 @@ class BundleTests(Base):
         self.assertFalse(job.root.exists())
         self.assertIsNone(credentials.active())
 
+    def test_malformed_entries_are_reported_not_crashed_on(self):
+        for bad in ({"codex": "x"}, {"codex": []}, {"grok": "x"}, {"grok": {"scope": "s", "entry": "x"}},
+                    {"claude": ["t"]}, {"claude": {"claude": 5}}, {"codex": {"access_token": "a", "expires_at": "x"}}):
+            with self.assertRaises(credentials.CredentialError, msg=bad):
+                credentials.parse_bundle(json.dumps({"version": 1, **bad}))
+        job = self.activate(json.dumps({"version": 1, "codex": "x"}))
+        self.assertEqual(job.problem("codex")[0], "missing")
+
+    def test_a_failed_write_leaves_no_folder(self):
+        made = []
+        real = tempfile.mkdtemp
+
+        def mkdtemp(**kw):
+            made.append(Path(real(**kw)))
+            return str(made[-1])
+
+        with mock.patch("tempfile.mkdtemp", mkdtemp), \
+                mock.patch.object(credentials.Job, "_file", side_effect=[None, OSError("disk full")]):
+            with self.assertRaises(OSError):
+                credentials.Job.create(credentials.parse_bundle(bundle_text()), str(self.tmp))
+        self.assertFalse(made[0].exists())
+
     def test_no_secret_means_the_host_logins(self):
         with mock.patch.dict(os.environ, {credentials.BUNDLE_ENV: "  "}):
             self.assertIsNone(credentials.from_environment())
@@ -162,6 +184,12 @@ class HealthTests(Base):
             self.assertEqual(h.status, "logged_out")
             self.assertIn("not JSON", h.detail)
         self.assertNotIn("CODEX_HOME", {k for k in providers.agent_env("grok")})
+
+    def test_a_bad_override_says_to_fix_the_override(self):
+        with mock.patch.dict(os.environ, {"CODETURTLE_CODEX_BIN": "/nope/codex", "CODETURTLE_CLIS": ""}):
+            h = health.check("codex")
+            self.assertEqual(h.status, "missing")
+            self.assertIn("fix or remove `CODETURTLE_CODEX_BIN`", h.fix())
 
     def test_status_check_runs_with_the_job_login(self):
         job = self.activate()
@@ -247,12 +275,12 @@ def repo(slug, private=False):
 
 class RefreshMainTests(Base):
 
-    def run_main(self, env, repos=(), fail=(), force=None, check=False, refreshed=None):
+    def run_main(self, env, repos=(), fail=(), force=None, check=False, refreshed=None, fail_from=1):
         calls, lines = [], []
 
         def set_secret(slug, name, value):
             calls.append((slug, name, value))
-            if (slug, name) in fail:
+            if (slug, name) in fail and sum(c[:2] == (slug, name) for c in calls) >= fail_from:
                 raise github.GitHubError(f"gh secret set failed: HTTP 403 for {slug}")
 
         refreshed = refreshed or {}
@@ -272,8 +300,10 @@ class RefreshMainTests(Base):
                                          repos=[repo("me/a"), repo("me/secret", private=True)],
                                          refreshed={"codex": new, "grok": None})
         self.assertEqual(code, 0, out)
-        self.assertEqual(calls[0][:2], (credentials.ACTION_REPO, "CODETURTLE_CODEX_LOGIN"))
-        self.assertIn("rt-rotated", calls[0][2])
+        # First the unchanged login (proves it can be saved), then the rotated one.
+        self.assertEqual([c[:2] for c in calls[:2]], [(credentials.ACTION_REPO, "CODETURTLE_CODEX_LOGIN")] * 2)
+        self.assertIn("rt-codex-old", calls[0][2])
+        self.assertIn("rt-rotated", calls[1][2])
         handed = [c for c in calls if c[1] == credentials.BUNDLE_SECRET]
         self.assertEqual([c[0] for c in handed], ["me/a", "me/secret"])
         for _, _, value in handed:
@@ -306,10 +336,19 @@ class RefreshMainTests(Base):
         new = codex_login(refresh="rt-rotated")
         code, calls, out = self.run_main({"codex": codex_login(exp_days=1)}, repos=[],
                                          fail={(credentials.ACTION_REPO, "CODETURTLE_CODEX_LOGIN")},
-                                         refreshed={"codex": new})
+                                         refreshed={"codex": new}, fail_from=2)
         self.assertEqual(code, 1)
         self.assertIn("login is lost", out)
         self.assertIn("--only codex", out)
+
+    def test_never_rotates_a_login_it_cannot_save(self):
+        code, calls, out = self.run_main({"codex": codex_login(exp_days=1)}, repos=[],
+                                         fail={(credentials.ACTION_REPO, "CODETURTLE_CODEX_LOGIN")},
+                                         refreshed={"codex": codex_login()})
+        self.assertEqual(code, 1)
+        self.assertEqual(len(calls), 1)  # only the save check: a refresh would have saved a second time
+        self.assertIn("not refreshed", out)
+        self.assertIn("Secrets read/write", out)
 
     def test_nothing_set_up(self):
         code, calls, out = self.run_main({}, repos=[repo("me/a")])
