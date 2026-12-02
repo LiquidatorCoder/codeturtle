@@ -14,7 +14,7 @@ from unittest import mock
 from codeturtle import credentials, fleet, github, health, providers
 from codeturtle.__main__ import action
 
-from logins import CLAUDE, SCOPE, bundle_text, codex_login, grok_login, jwt
+from tests.logins import CLAUDE, SCOPE, bundle_text, codex_login, grok_login, jwt
 
 
 class Base(unittest.TestCase):
@@ -22,6 +22,7 @@ class Base(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
+        credentials.deactivate()  # never a job left over from another test
         patcher = mock.patch.dict(os.environ, {"CODETURTLE_HOME": str(self.tmp / "state")})
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -142,9 +143,20 @@ class BundleTests(Base):
             self.assertIn("credentials: ${{ secrets.CODETURTLE_CREDENTIALS }}", h.warning())
 
     def test_the_logins_are_taken_on_first_use(self):
+        self.assertIsNone(credentials._JOB)
         with mock.patch.dict(os.environ, {credentials.BUNDLE_ENV: bundle_text(), "RUNNER_TEMP": str(self.tmp)}):
             self.assertEqual(providers.account_token("claude-2"), CLAUDE["claude-2"])
             self.assertNotIn(credentials.BUNDLE_ENV, os.environ)
+
+    def test_threads_asking_at_once_all_get_the_one_job(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self.assertIsNone(credentials._JOB)
+        with mock.patch.dict(os.environ, {credentials.BUNDLE_ENV: bundle_text(), "RUNNER_TEMP": str(self.tmp)}):
+            with ThreadPoolExecutor(max_workers=16) as pool:
+                jobs = list(pool.map(lambda _: credentials.active(), range(64)))
+        self.assertEqual(len({id(j) for j in jobs}), 1)
+        self.assertEqual(jobs[0].problem("codex"), ("", ""))
+        self.assertTrue(jobs[0].root.is_dir())
 
     def test_masks_every_token_in_actions(self):
         out = io.StringIO()

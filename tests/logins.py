@@ -39,7 +39,7 @@ def bundle_text(**over) -> str:
 
 def use(test, parent: str, **over):
     """Give `test` a job with these logins (every provider by default), removed when it ends."""
-    test.addCleanup(credentials.deactivate)
+    test.addCleanup(credentials.deactivate)  # also takes away a job set up on first use
     return credentials.activate(bundle_text(**over), parent, log=lambda m: None)
 
 

@@ -30,6 +30,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -274,12 +275,16 @@ class Job:
 
 
 _JOB: Job | None = None
+# Setting up, replacing and removing the job's logins happen one at a time: the health checks and
+# the review passes ask for them from several threads.
+_LOCK = threading.RLock()
 
 
 def active() -> Job:
     """This process's logins. There always are some: taken from the environment on first use, and
     without the secret an empty set that says why."""
-    return _JOB or from_environment()
+    with _LOCK:
+        return _JOB or from_environment()
 
 
 def activate(text: str, parent: str | None = None, log=print) -> Job:
@@ -295,28 +300,31 @@ def activate(text: str, parent: str | None = None, log=print) -> Job:
 
 def _use(bundle: dict, parent: str | None, error: str) -> Job:
     global _JOB
-    deactivate()
-    mask(secret_strings(bundle))
-    _JOB = Job.create(bundle, parent, error)
-    atexit.register(deactivate)  # the folder goes even when the caller forgets
-    return _JOB
+    with _LOCK:
+        deactivate()
+        mask(secret_strings(bundle))
+        _JOB = Job.create(bundle, parent, error)
+        atexit.register(deactivate)  # the folder goes even when the caller forgets
+        return _JOB
 
 
 def deactivate() -> None:
     global _JOB
-    if _JOB:
-        _JOB.cleanup()
-    _JOB = None
+    with _LOCK:
+        if _JOB:
+            _JOB.cleanup()
+        _JOB = None
 
 
 def from_environment(log=print) -> Job:
     """Take CODETURTLE_CREDENTIALS out of this process's environment (so no child process inherits
     it) and use it. Without it there are no logins: the host's own are never used."""
-    text = os.environ.pop(BUNDLE_ENV, "").strip()
-    parent = os.environ.get("RUNNER_TEMP") or None
-    if not text:
-        return _use({}, parent, NOT_SET)
-    return activate(text, parent, log)
+    with _LOCK:
+        text = os.environ.pop(BUNDLE_ENV, "").strip()
+        parent = os.environ.get("RUNNER_TEMP") or None
+        if not text:
+            return _use({}, parent, NOT_SET)
+        return activate(text, parent, log)
 
 
 # ---- refreshing (the credentials workflow only) ---------------------------------------------------

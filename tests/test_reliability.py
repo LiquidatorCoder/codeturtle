@@ -17,7 +17,7 @@ from codeturtle.events import Request
 from codeturtle.result import ResultWriter
 from codeturtle.review import Reviewer
 
-import logins
+from tests import logins
 
 CALL = providers.Call("fast", "p", "review", "/tmp", "low", 60)
 OK = {"summary": "s", "findings": []}

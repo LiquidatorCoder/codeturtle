@@ -8,7 +8,7 @@ from codeturtle.diff import FileChange, annotate, chunk_files, commentable_lines
 from codeturtle.events import from_event
 from codeturtle.tiers import combine, floor_tier, label_override, parse_command
 
-import logins
+from tests import logins
 
 PATCH = """@@ -1,4 +1,5 @@
  import os
