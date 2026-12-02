@@ -1,0 +1,115 @@
+# Providers and logins
+
+[← Back to the README](../README.md)
+
+codeturtle reviews with the AI subscriptions you already pay for: **Codex**, **Grok** and **Claude**
+(one or more accounts). This page covers how it keeps them healthy, how logins reach the runners, and
+what a runner host needs.
+
+## Provider health
+
+- **Checked before every review.** Each CLI's own status command (`codex login status`,
+  `claude auth status`, `grok models`: no model call, no quota) runs in the review's environment.
+  A provider that isn't installed or logged in is tried last, and the progress comment, the review
+  and `result.json` name it with the fix. A broken backup shows up on the next PR, not on the day
+  the main reviewer runs out.
+- **Usage limits are remembered.** The reset time in a limit message ("try again at 7:39 PM",
+  "try again in 20 seconds") is saved in `~/.codeturtle/limits.json`, and until then later reviews
+  try that provider last instead of hitting the limit again (30 minutes when no time is given,
+  never more than 12 hours). The review footer shows `usage limit: Codex (until 7:39 PM IST)`.
+- **Short limits are waited out.** When every provider is out and one resets within
+  `limit_wait_minutes` (default 30), the review waits for it instead of failing. Otherwise the
+  failure comment and `result.json` (`retry_at`) say when to try again.
+- **GitHub blips are retried** (after 5 s, 15 s and 45 s): reads and idempotent writes on network
+  or 5xx errors, other writes only when the request never left the host.
+- `python3 -m codeturtle doctor` runs the same check from a terminal and exits 1 when a provider
+  can't review. It uses this machine's own logins unless `CODETURTLE_CREDENTIALS` is set; the check
+  inside each review shows what the job sees.
+
+## Provider logins
+
+A review can land on any pool host, so codeturtle never depends on a host's own `codex login`,
+`grok login` or saved Claude token. You sign in once; every runner and every repository then works.
+
+```mermaid
+flowchart LR
+    You["You, once:<br/><code>credentials seed</code>"] --> S["Secrets of the codeturtle repo<br/>CODEX_LOGIN · GROK_LOGIN · CLAUDE_TOKENS"]
+    S --> W["<code>credentials</code> workflow<br/>every 2 hours, one run at a time"]
+    W -- "rotated logins saved back" --> S
+    W -- "access tokens only" --> R1["Repo A<br/>CODETURTLE_CREDENTIALS"]
+    W -- "access tokens only" --> R2["Repo B<br/>CODETURTLE_CREDENTIALS"]
+    R1 --> J["Review job writes each CLI's login<br/>to a private folder, deletes it after"]
+    R2 --> J
+```
+
+- **Where the logins live.** As Actions secrets of this repository: `CODETURTLE_CODEX_LOGIN` (Codex's
+  `auth.json`), `CODETURTLE_GROK_LOGIN` (Grok's `auth.json`) and `CODETURTLE_CLAUDE_TOKENS`
+  (`claude setup-token` tokens, one per account). Nothing is kept on a runner host.
+- **Who refreshes them.** Codex and Grok rotate their refresh tokens: two machines refreshing one login
+  log each other out ("refresh token already used"). So only the
+  [`credentials`](../.github/workflows/credentials.yml) workflow ever refreshes them, every two hours,
+  one run at a time: Codex when its access token (10 days) has less than 7 days left, Grok when its
+  token (6 hours) has less than 5 hours left. A rotated login is saved back to its secret at once.
+  Claude's `setup-token` tokens last a year and never rotate.
+- **What a review gets.** Each run of that workflow writes `CODETURTLE_CREDENTIALS` to every repository
+  that has the codeturtle workflow (found like the [fleet sync](fleet-and-releases.md) finds them, so a
+  new repository is picked up within two hours). It holds **access tokens only**, never a refresh
+  token, so a review can't rotate (and break) anything. The workflow template passes it to the action,
+  which writes each CLI's login into a private folder for that job and deletes it after.
+- **The CLIs are pinned.** codeturtle downloads its own Codex, Grok and Claude CLIs once per host
+  (checked against SHA-256 pins in [`codeturtle/tools.py`](../codeturtle/tools.py)) into
+  `~/.codeturtle/tools`, so every host runs the same versions with nothing installed beforehand.
+- **When something breaks.** A refresh that fails leaves days (Codex) or hours (Grok) before reviews
+  notice; the workflow run fails, so GitHub emails you. An expired or missing login fails that
+  provider's health check: the review falls back to the next provider and names the fix on the PR.
+- **Without the secret** (a repository the workflow hasn't reached yet, or a terminal run), codeturtle
+  uses the host's own logins as before.
+
+### Setting it up (once)
+
+1. Give `CODETURTLE_FLEET_TOKEN` the **Secrets: read and write** permission (fine-grained token) on
+   all your repositories, this one included. The `credentials` workflow uses it to save rotated logins
+   here and to write `CODETURTLE_CREDENTIALS` everywhere.
+2. On a machine where you can sign in (and `gh` is logged in as you), run
+   `python3 -m codeturtle credentials seed`. It signs in to Codex and Grok in **throwaway folders**
+   (each sign-in gets its own refresh token, so this machine's own logins are untouched), asks for each
+   Claude account's `claude setup-token` token (or reuses the ones in `~/.codeturtle`), saves them as
+   the secrets above without printing them, and starts the `credentials` workflow.
+   `--device-auth` signs in with a code instead of a local browser; `--only codex` redoes one provider.
+
+Signing in again later (a revoked login, a new account) is the same command with `--only`.
+
+```bash
+python3 -m codeturtle credentials refresh --check   # how long each shared login has left
+```
+
+## A second Claude account
+
+To fall back to another Claude subscription when the first one hits its usage limit, give
+`credentials seed` that account's `claude setup-token` token as account 2 (`claude-2`). On a host
+without the shared logins, save it to `~/.codeturtle/claude-oauth-token-2` (mode 600) instead. To
+create the token without touching your main login, `CLAUDE_CONFIG_DIR=<folder> claude setup-token`
+signs in to that account in its own folder.
+
+- Every review then adds `claude-2` (shown as "Claude 2") right after `claude`, with Claude's model,
+  in any repo whose `providers` list has `claude`. No repo config change is needed.
+- It runs only with its own token, never with the first account's login. Without one nothing changes.
+- Each account keeps its own remembered usage limit in `limits.json`, so the first account is tried
+  again once its limit resets.
+- Verification treats both accounts as one provider: a finding written by Claude is re-checked by
+  another provider first.
+- More accounts work the same way (account 3 → `claude-3`). To place an account elsewhere in the
+  order, or give it its own model, name it in `providers` and `models`.
+
+## Runner hosts: Mac and Linux
+
+The workflow runs on `[self-hosted, ci-pool]`, so a review may be routed to a Mac or to a remote Linux
+host (for example WSL2 Ubuntu, or a VPS). Nothing in codeturtle is macOS-specific; a Linux host (x64
+or arm64) needs, for the runner user, only:
+
+- `python3` 3.10+, `gh` 2.48+ and `bubblewrap` (Codex's `--sandbox read-only` uses it on Linux).
+
+No model CLI and no sign-in: the pinned CLIs are downloaded on the host's first review and the logins
+come with the job. Each host has its own review slots and `limits.json`, so `CODETURTLE_MAX_PARALLEL`
+and remembered usage limits are per host. The [security model](security.md#security-model-of-codeturtle-itself)
+applies to every host.
