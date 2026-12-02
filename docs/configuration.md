@@ -31,7 +31,7 @@ default list (they are not appended).
 
 | Key | Default |
 |---|---|
-| `authors` | `[]` (everyone; otherwise only these GitHub logins' PRs get the automatic review — `/review` and dispatched runs still review any PR) |
+| `authors` | `[]` (everyone; otherwise only these GitHub logins' PRs get the automatic review of a customized workflow with a `pull_request` trigger — `/review` and dispatched runs still review any PR) |
 | `providers` | `["codex", "grok", "claude"]` |
 | `models` | `codex: gpt-6-sol`, `grok: grok-4.7`, `claude: claude-opus-5-5` |
 | `effort` | triage `low`, fast `low`, normal `medium`, full `high`, merge `low`, verify `medium` |
@@ -56,10 +56,14 @@ default list (they are not appended).
 
 ## Review only some authors
 
+The template has no automatic review (no `pull_request` trigger), so this matters only for a
+customized workflow that adds one back.
+
 List GitHub logins in `authors` (for example `{"authors": ["your-login"]}`); anyone else's PR is
 skipped unless someone comments `/review` on it. That check runs inside the job, so the skipped review
 still waits for a runner first. To keep other PRs from queueing at all, also set the repository
-variable `CODETURTLE_AUTHORS` to the same list as JSON; the workflow's `if` reads it:
+variable `CODETURTLE_AUTHORS` to the same list as JSON and read it in that workflow's `if` (the
+1.8.0 template shows how):
 
 ```bash
 gh variable set CODETURTLE_AUTHORS --repo owner/name --body '["your-login"]'

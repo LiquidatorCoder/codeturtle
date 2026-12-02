@@ -4,9 +4,10 @@ name: codeturtle
 # Dispatched runs carry the caller's request id in their title so a caller can find the run it started.
 run-name: ${{ github.event_name == 'workflow_dispatch' && format('codeturtle PR {0} {1}', inputs.pr, inputs.request_id) || 'codeturtle' }}
 
+# No `pull_request` trigger: a review starts only when asked, by a `/review` comment or a dispatch
+# (the harness dispatches one per PR head). Automatic PR-open runs raced those requests for the same
+# per-PR concurrency group and cancelled them.
 on:
-  pull_request:
-    types: [opened, reopened, ready_for_review]
   issue_comment:
     types: [created]
   workflow_dispatch:
@@ -34,16 +35,9 @@ permissions:
 
 jobs:
   review:
-    # Never start on a fork PR, and only start on a /review comment from someone with write access,
-    # so an outside comment can't occupy the runner or cancel a running review via `concurrency`.
-    # The repository variable CODETURTLE_AUTHORS (a JSON list of logins, e.g. ["LiquidatorCoder"])
-    # limits the automatic review to those authors' PRs here, so other PRs never queue for a runner.
-    # Unset: every author. `/review` and dispatched runs still review any PR.
+    # Only start on a /review comment from someone with write access, or a dispatch (which needs write
+    # access too), so an outside comment can't occupy the runner or queue behind a running review.
     if: >-
-      (github.event_name == 'pull_request' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        (vars.CODETURTLE_AUTHORS == '' ||
-          contains(fromJSON(vars.CODETURTLE_AUTHORS), github.event.pull_request.user.login))) ||
       (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
         startsWith(github.event.comment.body, '/review') &&
         contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
@@ -54,9 +48,10 @@ jobs:
     # label, and CI Turtle treats an unsized job as small.
     runs-on: [self-hosted, ci-pool]
     timeout-minutes: 120
+    # One review per PR at a time. A running review is never cancelled: a second request waits for it.
     concurrency:
-      group: codeturtle-${{ github.event.pull_request.number || github.event.issue.number || github.event.inputs.pr }}
-      cancel-in-progress: true
+      group: codeturtle-${{ github.event.issue.number || github.event.inputs.pr }}
+      cancel-in-progress: false
     steps:
       - uses: LiquidatorCoder/codeturtle@v1
         with:

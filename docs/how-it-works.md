@@ -10,7 +10,7 @@ one comment-only PR review.
 
 ```mermaid
 flowchart TD
-    A["PR opened, reopened or marked ready<br/>or a <code>/review</code> comment"] --> B{"Job's <code>if</code>:<br/>same-repo PR? trusted commenter?<br/>listed author?"}
+    A["A <code>/review</code> comment<br/>or a dispatched run"] --> B{"Job's <code>if</code>:<br/>trusted commenter<br/>or a dispatch?"}
     B -- no --> X["No job starts"]
     B -- yes --> C["Runner picks up the job<br/>(Mac or Linux, any pool host)"]
     C --> D["Write this job's provider logins<br/>to a private folder"]
@@ -32,7 +32,10 @@ parallel; set `full_parallel: 1` to run them in turn).
 
 ## When it runs
 
-- Automatically when a PR is **opened, reopened or marked ready** (not on every push, to save quota).
+- Only when asked. The workflow template has no `pull_request` trigger: an automatic PR-open run
+  shared the per-PR concurrency group with a dispatched request and cancelled it, so nothing starts
+  on its own. A caller such as the harness dispatches the review it needs (see
+  [callers](result-and-callers.md)).
 - When someone comments **`/review`** (only owners, members and collaborators can trigger it):
 
   | Comment | What it does |
@@ -41,8 +44,10 @@ parallel; set `full_parallel: 1` to run them in turn).
   | `/review fast`, `/review normal`, `/review full` | Follow-up at that tier |
   | `/review fresh`, `/review fresh full` | Reviews the whole PR again |
 
-- Add the **`codeturtle:skip`** label to skip the automatic run.
-- To review only some people's PRs automatically, see [`authors`](configuration.md#review-only-some-authors).
+- Dispatched: `gh workflow run codeturtle.yml -f pr=<n>` (anyone with write access, or a tool).
+- One review per PR runs at a time; a second request waits for the running one instead of cancelling it.
+- A customized workflow that keeps a `pull_request` trigger still gets automatic runs; there the
+  **`codeturtle:skip`** label skips them and [`authors`](configuration.md#review-only-some-authors) limits them.
 
 > `issue_comment` and `workflow_dispatch` use the workflow file on the default branch, so `/review`
 > (and dispatched reviews) start working once the workflow is merged there.

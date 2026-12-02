@@ -354,9 +354,14 @@ class HarnessContractTests(unittest.TestCase):
         template = (root / "examples" / "codeturtle.yml").read_text()
         for needle in ("# codeturtle-protocol: 2", "min_tier:", "request_id:", "run-name:"):
             self.assertIn(needle, template)
-        # Other authors' PRs are filtered before a runner is needed, not only inside the job.
-        self.assertIn("contains(fromJSON(vars.CODETURTLE_AUTHORS), github.event.pull_request.user.login)", template)
-        self.assertIn("vars.CODETURTLE_AUTHORS == ''", template)
+        # Reviews start only when asked (a trusted /review comment or a dispatch): an automatic PR-open
+        # run would share the per-PR concurrency group with a dispatched request and race it.
+        self.assertNotRegex(template, r"(?m)^\s*pull_request(_target)?\s*:")
+        self.assertIn("contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\"]'), github.event.comment.author_association)", template)
+        self.assertIn("github.event_name == 'workflow_dispatch'", template)
+        # A running review is never cancelled by a second request for the same PR.
+        self.assertIn("cancel-in-progress: false", template)
+        self.assertNotIn("cancel-in-progress: true", template)
 
 
 class RedactionHardeningTests(unittest.TestCase):

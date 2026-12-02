@@ -78,7 +78,7 @@ removed once the review is posted, and a machine-readable **`result.json`** for 
 
 ```mermaid
 flowchart LR
-    PR["Pull request<br/>opened or <code>/review</code>"] --> T["Pick the tier<br/>fast · normal · full"]
+    PR["<code>/review</code> comment<br/>or a dispatch"] --> T["Pick the tier<br/>fast · normal · full"]
     T --> R["Review<br/>Codex → Grok → Claude"]
     T --> S["Security pass"]
     R --> V["Verify<br/>on a different model"]
@@ -130,7 +130,7 @@ Merge the workflow, open a PR, and the review arrives in a few minutes. Step-by-
 | `/review` | Follow-up review of the commits since the last review |
 | `/review full` | Follow-up at a chosen tier (`fast`, `normal`, `full`) |
 | `/review fresh` | Reviews the whole PR again |
-| label `codeturtle:skip` | Skips the automatic review |
+| label `codeturtle:skip` | Skips an automatic review (only a customized workflow with a `pull_request` trigger has one) |
 | label `review:full` | Forces a tier |
 
 ## Features
