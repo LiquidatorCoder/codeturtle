@@ -1,6 +1,5 @@
 """Provider logins that come with the job (CODETURTLE_CREDENTIALS) and the workflow that refreshes them."""
 
-import base64
 import io
 import json
 import os
@@ -15,35 +14,7 @@ from unittest import mock
 from codeturtle import credentials, fleet, github, health, providers
 from codeturtle.__main__ import action
 
-
-def jwt(exp: float, **claims) -> str:
-    def part(d):
-        return base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
-    return f"{part({'alg': 'none'})}.{part({'exp': int(exp), **claims})}.c2lnbmF0dXJlLXBhcnQ"
-
-
-def codex_login(exp_days: float = 9, refresh="rt-codex-old-aaaaaaaaaaaaaaaaaaaa") -> dict:
-    return {"auth_mode": "chatgpt", "OPENAI_API_KEY": None, "last_refresh": "2026-11-26T11:02:53Z",
-            "tokens": {"id_token": jwt(time.time() + 3600, email="x"), "account_id": "acct-1",
-                       "access_token": jwt(time.time() + exp_days * 86400), "refresh_token": refresh}}
-
-
-SCOPE = "https://auth.x.ai::client-1"
-
-
-def grok_login(exp_hours: float = 5.5, refresh="grok-refresh-old-aaaaaaaaaaaaaaa") -> dict:
-    return {SCOPE: {"key": jwt(time.time() + exp_hours * 3600), "auth_mode": "oidc", "user_id": "u1",
-                    "refresh_token": refresh, "oidc_issuer": "https://auth.x.ai", "oidc_client_id": "client-1",
-                    "create_time": "2026-12-02T09:00:00Z", "expires_at": "2026-12-02T15:00:00Z"}}
-
-
-CLAUDE = {"claude": "sk-ant-oat01-first-aaaaaaaaaaaaaaaa", "claude-2": "sk-ant-oat01-second-bbbbbbbbbbbbbb"}
-
-
-def bundle_text(**over) -> str:
-    b = credentials.make_bundle(over.get("codex", codex_login()), over.get("grok", grok_login()),
-                                over.get("claude", CLAUDE))
-    return json.dumps(b)
+from logins import CLAUDE, SCOPE, bundle_text, codex_login, grok_login, jwt
 
 
 class Base(unittest.TestCase):
@@ -121,7 +92,7 @@ class BundleTests(Base):
             self.assertTrue(job.root.is_dir())
         credentials.deactivate()
         self.assertFalse(job.root.exists())
-        self.assertIsNone(credentials.active())
+        self.assertIsNone(credentials._JOB)
 
     def test_malformed_entries_are_reported_not_crashed_on(self):
         for bad in ({"codex": "x"}, {"codex": []}, {"grok": "x"}, {"grok": {"scope": "s", "entry": "x"}},
@@ -145,9 +116,35 @@ class BundleTests(Base):
                 credentials.Job.create(credentials.parse_bundle(bundle_text()), str(self.tmp))
         self.assertFalse(made[0].exists())
 
-    def test_no_secret_means_the_host_logins(self):
-        with mock.patch.dict(os.environ, {credentials.BUNDLE_ENV: "  "}):
-            self.assertIsNone(credentials.from_environment())
+    def test_no_secret_means_no_logins_never_the_hosts(self):
+        (self.tmp / "state").mkdir()
+        (self.tmp / "state" / "claude-oauth-token").write_text("host-token")
+        (self.tmp / "state" / "claude-oauth-token-2").write_text("host-token-2")
+        host = {credentials.BUNDLE_ENV: "  ", "CLAUDE_CODE_OAUTH_TOKEN": "host-env", "CODEX_HOME": "/host/codex",
+                "GROK_HOME": "/host/grok", "CLAUDE_CONFIG_DIR": "/host/claude"}
+        with mock.patch.dict(os.environ, host):
+            job = credentials.from_environment()
+            self.assertIs(credentials.active(), job)
+            envs = [providers.agent_env(p) for p in (None, "codex", "grok", "claude", "claude-2")]
+        for env in envs:
+            self.assertFalse({"host-env", "/host/codex", "/host/grok", "/host/claude", "host-token"} & set(env.values()))
+        self.assertEqual(providers.expand(["codex", "claude"]), ["codex", "claude"])
+        for name in ("codex", "grok", "claude"):
+            self.assertEqual(job.problem(name)[0], "unset")
+            with mock.patch.object(providers, "find_bin", return_value="/bin/x"), \
+                    mock.patch("subprocess.Popen") as popen:
+                with self.assertRaises(providers.SetupError):
+                    {"codex": providers.run_codex, "grok": providers.run_grok,
+                     "claude": providers.run_claude}[name](providers.Call("fast", "p", "review", "/tmp", "low", 9), "m")
+            popen.assert_not_called()
+            h = health.check(name)
+            self.assertEqual(h.status, "logged_out")
+            self.assertIn("credentials: ${{ secrets.CODETURTLE_CREDENTIALS }}", h.warning())
+
+    def test_the_logins_are_taken_on_first_use(self):
+        with mock.patch.dict(os.environ, {credentials.BUNDLE_ENV: bundle_text(), "RUNNER_TEMP": str(self.tmp)}):
+            self.assertEqual(providers.account_token("claude-2"), CLAUDE["claude-2"])
+            self.assertNotIn(credentials.BUNDLE_ENV, os.environ)
 
     def test_masks_every_token_in_actions(self):
         out = io.StringIO()
@@ -186,6 +183,7 @@ class HealthTests(Base):
         self.assertNotIn("CODEX_HOME", {k for k in providers.agent_env("grok")})
 
     def test_a_bad_override_says_to_fix_the_override(self):
+        self.activate()
         with mock.patch.dict(os.environ, {"CODETURTLE_CODEX_BIN": "/nope/codex", "CODETURTLE_CLIS": ""}):
             h = health.check("codex")
             self.assertEqual(h.status, "missing")
@@ -385,7 +383,7 @@ class ActionTests(Base):
         self.assertFalse(seen["env"])
         self.assertTrue(seen["root_exists"])
         self.assertFalse(seen["job"].root.exists())
-        self.assertIsNone(credentials.active())
+        self.assertIsNone(credentials._JOB)
 
 
 if __name__ == "__main__":

@@ -16,8 +16,7 @@ from dataclasses import dataclass
 
 from . import credentials, limits, tools
 from .providers import (
-    SETUP_RE, MissingCLI, ProviderError, account_token, claude_token_file, find_bin, kind, label, model_for,
-    parse_json, run_process,
+    SETUP_RE, MissingCLI, ProviderError, find_bin, kind, label, model_for, parse_json, run_process,
 )
 
 STATUS_COMMAND = {
@@ -26,14 +25,11 @@ STATUS_COMMAND = {
     "grok": ["models"],  # prints "You are logged in with ..." before the model list
 }
 TIMEOUT_S = 20
-FIX = {
-    "codex": "run `codex login` on the runner host",
-    "grok": "run `grok login` on the runner host",
-    "claude": "run `claude setup-token` on the runner host and save the token to "
-              "`~/.codeturtle/claude-oauth-token` (mode 600)",
-}
-# The same, for a job that brings its own logins (CODETURTLE_CREDENTIALS).
+# The logins come only with the job (CODETURTLE_CREDENTIALS), never from the host.
 SHARED_FIX = {
+    "unset": f"pass `credentials: ${{{{ secrets.{credentials.BUNDLE_SECRET} }}}}` to the codeturtle action "
+             f"(`python3 -m codeturtle fleet` brings the workflow up to date) and check that the "
+             f"`credentials` workflow in {credentials.ACTION_REPO} has run",
     "missing": f"{credentials.SEED_HELP} (README, \"Provider logins\")",
     "expired": f"the `credentials` workflow in {credentials.ACTION_REPO} has not refreshed it: check its "
                f"last run (Actions → credentials), or {credentials.SEED_HELP}",
@@ -62,14 +58,8 @@ class Health:
                 return (f"the pinned {name} CLI could not be installed on this runner ({self.detail}); "
                         f"set `CODETURTLE_{name.upper()}_BIN` to use another one")
             return f"install the {name} CLI on the runner host or set `CODETURTLE_{name.upper()}_BIN`"
-        job = credentials.active()
-        if job:
-            why, _ = job.problem(self.provider)
-            return SHARED_FIX[why or "logged_out"]
-        if name != self.provider and name == "claude":
-            return ("run `claude setup-token` on the runner host while signed in to that account and save "
-                    f"the token to `~/.codeturtle/{claude_token_file(self.provider).name}` (mode 600)")
-        return FIX.get(name, f"log in to {self.provider} on the runner host")
+        why, _ = credentials.active().problem(self.provider)
+        return SHARED_FIX[why or "logged_out"]
 
     def warning(self) -> str:
         """The note shown on the PR for a broken provider."""
@@ -86,17 +76,13 @@ def check(provider: str) -> Health:
     if cli not in STATUS_COMMAND:
         return Health(provider, "unknown", "no health check for this provider")
     # The login first: no point downloading a CLI that has no login to run with.
-    job = credentials.active()
-    if job:
-        why, detail = job.problem(provider)
-        if why:
-            return Health(provider, "logged_out", detail)
+    why, detail = credentials.active().problem(provider)
+    if why:
+        return Health(provider, "logged_out", detail)
     try:
         binary = find_bin(cli)
     except MissingCLI as e:
         return Health(provider, "missing", str(e))
-    if not job and cli != provider and not account_token(provider):
-        return Health(provider, "logged_out", f"no token saved in {claude_token_file(provider)}")
     with tempfile.TemporaryDirectory(prefix="codeturtle-health-") as tmp:
         try:
             code, out, err = run_process([binary, *STATUS_COMMAND[cli]], "", tmp, TIMEOUT_S, provider=provider)

@@ -8,6 +8,8 @@ from codeturtle.diff import FileChange, annotate, chunk_files, commentable_lines
 from codeturtle.events import from_event
 from codeturtle.tiers import combine, floor_tier, label_override, parse_command
 
+import logins
+
 PATCH = """@@ -1,4 +1,5 @@
  import os
 -x = 1
@@ -130,7 +132,7 @@ class EventTests(unittest.TestCase):
         self.assertIsNone(from_event("issue_comment", event, "o/r")[0])
 
 
-class ProviderTests(unittest.TestCase):
+class ProviderTests(logins.WithLogins, unittest.TestCase):
     def test_parse_json_tolerates_prose(self):
         self.assertEqual(providers.parse_json('Sure:\n```json\n{"a": 1}\n```'), {"a": 1})
         self.assertIsNone(providers.parse_json("no json here"))

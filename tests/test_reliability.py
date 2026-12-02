@@ -17,6 +17,8 @@ from codeturtle.events import Request
 from codeturtle.result import ResultWriter
 from codeturtle.review import Reviewer
 
+import logins
+
 CALL = providers.Call("fast", "p", "review", "/tmp", "low", 60)
 OK = {"summary": "s", "findings": []}
 GROK_402 = ('Error: Internal error: { "message": "API error (status 402 Payment Required): '
@@ -24,7 +26,8 @@ GROK_402 = ('Error: Internal error: { "message": "API error (status 402 Payment 
 
 
 class TempHome(unittest.TestCase):
-    """Each test gets its own CODETURTLE_HOME, so nothing touches the real ~/.codeturtle."""
+    """Each test gets its own CODETURTLE_HOME, so nothing touches the real ~/.codeturtle, and a job
+    with a login for every provider (Claude: only the first account)."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -33,6 +36,11 @@ class TempHome(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"CODETURTLE_HOME": tmp.name})
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.logins()
+
+    def logins(self, **claude):
+        """Use a job whose Claude accounts are `claude` (the default token) plus these."""
+        return logins.use(self, str(self.home), claude={"claude": "tok-1", **claude})
 
 
 class Clock:
@@ -66,7 +74,7 @@ def runner(*steps):
     return run
 
 
-class ClassifyTests(unittest.TestCase):
+class ClassifyTests(logins.WithLogins, unittest.TestCase):
     def test_failures_are_sorted_into_limit_setup_and_temporary(self):
         cases = {
             "Selected model is at capacity. Please try a different model.": providers.TransientError,
@@ -319,7 +327,7 @@ class HealthTests(TempHome):
     def test_warning_names_the_fix(self):
         h = health.Health("claude", "logged_out", "not logged in")
         self.assertTrue(h.broken)
-        self.assertIn("claude setup-token", h.warning())
+        self.assertIn("credentials seed", h.warning())
         self.assertFalse(health.Health("codex", "unknown").broken)
 
     def test_doctor_exit_status(self):
@@ -336,22 +344,19 @@ class HealthTests(TempHome):
 class ClaudeAccountTests(TempHome):
     """A second Claude account (`claude-2`) takes over when the first one hits its usage limit."""
 
-    def save_token(self, name="claude-oauth-token-2", token="tok-2"):
-        path = self.home / name
-        path.write_text(token + "\n")
-        path.chmod(0o600)
-
-    def test_accounts_are_added_after_claude_only_when_a_token_is_saved(self):
+    def test_accounts_are_added_after_claude_only_when_the_logins_have_them(self):
         names = ["codex", "grok", "claude"]
         self.assertEqual(providers.expand(names), names)
-        self.save_token("claude-oauth-token-3", "")  # empty: not set up
-        self.assertEqual(providers.expand(names), names)
-        self.save_token()
-        self.save_token("claude-oauth-token-10", "tok-10")
+        self.logins(**{"claude-2": "tok-2", "claude-10": "tok-10"})
         self.assertEqual(providers.expand(names), ["codex", "grok", "claude", "claude-2", "claude-10"])
         self.assertEqual(providers.expand(["claude", "codex"]), ["claude", "claude-2", "claude-10", "codex"])
         self.assertEqual(providers.expand(["claude-2", "claude"]), ["claude-2", "claude", "claude-10"])
         self.assertEqual(providers.expand(["codex", "grok"]), ["codex", "grok"])  # Claude left out on purpose
+
+    def test_host_token_files_are_never_used(self):
+        (self.home / "claude-oauth-token-2").write_text("host-2")
+        self.assertEqual(providers.expand(["claude"]), ["claude"])
+        self.assertEqual(providers.account_token("claude-2"), "")
 
     def test_names_and_models(self):
         self.assertEqual(providers.label("claude-2"), "Claude 2")
@@ -363,19 +368,18 @@ class ClaudeAccountTests(TempHome):
         self.assertEqual(own.models["claude-2"], "b")
 
     def test_each_account_gets_only_its_own_token(self):
-        self.save_token("claude-oauth-token", "tok-1")
-        self.assertEqual(providers.agent_env("claude")["CLAUDE_CODE_OAUTH_TOKEN"], "tok-1")
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_OAUTH_TOKEN": "env-tok"}):
+            self.assertEqual(providers.agent_env("claude")["CLAUDE_CODE_OAUTH_TOKEN"], "tok-1")
             self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", providers.agent_env("claude-2"))
-            self.save_token()
+            self.logins(**{"claude-2": "tok-2"})
             self.assertEqual(providers.agent_env("claude-2")["CLAUDE_CODE_OAUTH_TOKEN"], "tok-2")
-            self.assertEqual(providers.agent_env("claude")["CLAUDE_CODE_OAUTH_TOKEN"], "env-tok")
+            self.assertEqual(providers.agent_env("claude")["CLAUDE_CODE_OAUTH_TOKEN"], "tok-1")
             # Another provider's CLI never sees a Claude login.
             for other in (None, "codex", "grok"):
                 self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", providers.agent_env(other))
 
     def test_second_account_takes_over_when_the_first_hits_its_limit(self):
-        self.save_token()
+        self.logins(**{"claude-2": "tok-2"})
         clock, seen = Clock(time.time()), []
         limit = json.dumps({"is_error": True, "api_error_status": 429,
                             "result": "Claude AI usage limit reached|%d" % int(clock() + 3600)})
@@ -390,7 +394,7 @@ class ClaudeAccountTests(TempHome):
             c = chain(["claude", "claude-2"], clock, persist=True)
             result = c.run(CALL)
         self.assertEqual((result.provider, result.data), ("claude-2", OK))
-        self.assertEqual(seen, [("claude", None), ("claude-2", "tok-2")])
+        self.assertEqual(seen, [("claude", "tok-1"), ("claude-2", "tok-2")])
         self.assertEqual(c.limit_notes, ["Claude"])
         self.assertEqual(set(limits.active()), {"claude"})  # each account keeps its own limit
 
@@ -411,9 +415,9 @@ class ClaudeAccountTests(TempHome):
             h = health.check("claude-2")
             run.assert_not_called()
             self.assertEqual(h.status, "logged_out")
-            self.assertIn("claude-oauth-token-2", h.warning())
+            self.assertIn("credentials seed", h.warning())
             self.assertIn("Claude 2", h.warning())
-            self.save_token()
+            self.logins(**{"claude-2": "tok-2"})
             run.return_value = (0, '{"loggedIn": true, "authMethod": "oauth_token"}', "")
             self.assertEqual(health.check("claude-2").status, "ok")
             self.assertEqual(run.call_args.kwargs["provider"], "claude-2")

@@ -122,7 +122,7 @@ def main(argv: list[str]) -> int:
     if args.command == "tools":
         from .tools import main as tools_main
         return tools_main()
-    # A terminal run can bring the logins too (for a test); without them it uses this machine's.
+    # A terminal run needs the logins too (CODETURTLE_CREDENTIALS): this machine's are never used.
     credentials.from_environment()
     if args.command == "doctor":
         return doctor(expand(providers_arg(args.providers) or DEFAULTS["providers"]), DEFAULTS["models"])
