@@ -2,7 +2,7 @@
 
 <img src="assets/icon.png" alt="codeturtle logo: a turtle seen from above whose shell forms a code bracket" width="112">
 
-# codeturtle
+# CodeTurtle
 
 **Senior-engineer PR reviews from the AI subscriptions you already pay for.**
 
