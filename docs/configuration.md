@@ -91,9 +91,12 @@ For use in your own workflow (`uses: LiquidatorCoder/codeturtle@v1`). See [`acti
 | `CODETURTLE_{CODEX,GROK,CLAUDE}_BIN` | — | Point at a specific CLI |
 | `CODETURTLE_CLIS` | — | `path` uses the CLIs on `PATH` instead of the pinned ones |
 | `CODETURTLE_TOOLS` | `~/.codeturtle/tools` | Where the pinned CLIs live |
-| `CODETURTLE_HOME` | `~/.codeturtle` | Review slots, `limits.json`, the pinned CLIs, and a host's own Claude token files when a job brings no logins |
+| `CODETURTLE_HOME` | `~/.codeturtle` | Review slots, `limits.json`, the pinned CLIs (and Claude token files `credentials seed` can share) |
 
 ## Command line
+
+`review` and `doctor` use only the provider logins in `CODETURTLE_CREDENTIALS`, never this machine's
+own, like a review on a runner.
 
 ```bash
 python3 -m codeturtle review --repo owner/app --pr 58 --dry-run            # review one PR, write to out/

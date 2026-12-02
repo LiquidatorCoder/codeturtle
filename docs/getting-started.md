@@ -40,8 +40,7 @@ It signs in to Codex and Grok in throwaway folders, asks for each Claude account
 workflow, which hands every codeturtle repository short-lived access tokens from then on. Details in
 [Providers and logins](providers.md#provider-logins).
 
-> Skipping this step works too: codeturtle then uses the runner host's own `codex`, `grok` and
-> `claude` logins.
+> This step is required: codeturtle never uses a runner host's own `codex`, `grok` or `claude` logins.
 
 ## 3. Add the workflow
 

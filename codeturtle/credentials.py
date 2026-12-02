@@ -1,7 +1,8 @@
 """Provider logins that come with the job instead of living on the runner host.
 
-A review can land on any pool host, so codeturtle never relies on a host's own `codex login`,
-`grok login` or saved Claude token. The logins live in one place and reach each job as a secret:
+A review can land on any pool host, so codeturtle never uses a host's own `codex login`, `grok login`
+or saved Claude token: these are its only logins. They live in one place and reach each job as a
+secret; a job without the secret has no logins, and every provider says so.
 
 - **Where they live.** The long-lived parts are Actions secrets of LiquidatorCoder/codeturtle:
   `CODETURTLE_CODEX_LOGIN` (Codex's `auth.json`), `CODETURTLE_GROK_LOGIN` (Grok's `auth.json`) and
@@ -29,6 +30,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -52,6 +54,9 @@ CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 REFRESH_BELOW_S = {"codex": 7 * 86400, "grok": 5 * 3600}
 HTTP_TIMEOUT_S = 45
 SEED_HELP = "run `python3 -m codeturtle credentials seed` where you can sign in"
+NOT_SET = (f"{BUNDLE_ENV} is not set in this job: the workflow passes "
+           f"`credentials: ${{{{ secrets.{BUNDLE_SECRET} }}}}` to the action, and the `credentials` "
+           f"workflow of {ACTION_REPO} writes the secret to the repository")
 
 
 class CredentialError(Exception):
@@ -243,7 +248,9 @@ class Job:
         return entry.get("expires_at") if isinstance(entry, dict) else None
 
     def problem(self, provider: str) -> tuple[str, str]:
-        """("", "") when the provider's login is here and current; else (missing|expired, why)."""
+        """("", "") when the provider's login is here and current; else (unset|missing|expired, why)."""
+        if self.error == NOT_SET:
+            return "unset", self.error
         if self.error:
             return "missing", self.error
         if not self.has(provider):
@@ -268,42 +275,56 @@ class Job:
 
 
 _JOB: Job | None = None
+# Setting up, replacing and removing the job's logins happen one at a time: the health checks and
+# the review passes ask for them from several threads.
+_LOCK = threading.RLock()
 
 
-def active() -> Job | None:
-    return _JOB
+def active() -> Job:
+    """This process's logins. There always are some: taken from the environment on first use, and
+    without the secret an empty set that says why."""
+    with _LOCK:
+        return _JOB or from_environment()
 
 
 def activate(text: str, parent: str | None = None, log=print) -> Job:
     """Use the logins in `text` (the secret) for this process. An unusable secret still activates,
-    with no logins, so every provider reports why instead of quietly using the host's logins."""
-    global _JOB
-    deactivate()
+    with no logins, so every provider reports why."""
     try:
         bundle, error = parse_bundle(text), ""
     except CredentialError as e:
         bundle, error = {}, str(e)
         log(f"Provider logins: {e}")
-    mask(secret_strings(bundle))
-    _JOB = Job.create(bundle, parent, error)
-    atexit.register(deactivate)  # the folder goes even when the caller forgets
-    return _JOB
+    return _use(bundle, parent, error)
+
+
+def _use(bundle: dict, parent: str | None, error: str) -> Job:
+    global _JOB
+    with _LOCK:
+        deactivate()
+        mask(secret_strings(bundle))
+        _JOB = Job.create(bundle, parent, error)
+        atexit.register(deactivate)  # the folder goes even when the caller forgets
+        return _JOB
 
 
 def deactivate() -> None:
     global _JOB
-    if _JOB:
-        _JOB.cleanup()
-    _JOB = None
+    with _LOCK:
+        if _JOB:
+            _JOB.cleanup()
+        _JOB = None
 
 
-def from_environment(log=print) -> Job | None:
+def from_environment(log=print) -> Job:
     """Take CODETURTLE_CREDENTIALS out of this process's environment (so no child process inherits
-    it) and use it. Without it, the host's own logins are used as before."""
-    text = os.environ.pop(BUNDLE_ENV, "").strip()
-    if not text:
-        return None
-    return activate(text, os.environ.get("RUNNER_TEMP") or None, log)
+    it) and use it. Without it there are no logins: the host's own are never used."""
+    with _LOCK:
+        text = os.environ.pop(BUNDLE_ENV, "").strip()
+        parent = os.environ.get("RUNNER_TEMP") or None
+        if not text:
+            return _use({}, parent, NOT_SET)
+        return activate(text, parent, log)
 
 
 # ---- refreshing (the credentials workflow only) ---------------------------------------------------

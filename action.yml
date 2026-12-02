@@ -30,7 +30,8 @@ inputs:
   credentials:
     description: >-
       The CODETURTLE_CREDENTIALS secret: the provider logins for this job (access tokens only), kept
-      current by the codeturtle repo's `credentials` workflow. Empty: the runner host's own logins.
+      current by the codeturtle repo's `credentials` workflow. Required: codeturtle never uses the
+      runner host's own logins, so without it no provider can review.
     default: ""
 
 runs:

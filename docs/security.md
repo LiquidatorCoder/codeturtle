@@ -82,6 +82,8 @@ A self-hosted runner executes on your machine with your AI logins, so:
   files 600) outside the PR checkout, deleted when the job ends; `CODETURTLE_CREDENTIALS` is removed
   from the environment before anything runs, and every token in it is masked in the log. Codex gets
   only `CODEX_HOME`, Grok only `GROK_HOME`, each Claude account only its own token and config folder.
+  A host's own logins are never used: those variables are never taken from the runner's environment,
+  and without the secret no CLI is started.
 - **Reviews never hold a refresh token.** The shared credentials hold access tokens only, so a review
   can't rotate (and break) a login. See [Providers and logins](providers.md#provider-logins).
 - `workflow_dispatch` and `issue_comment` always run the **default branch's** workflow; a

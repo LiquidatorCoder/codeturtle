@@ -23,13 +23,15 @@ what a runner host needs.
 - **GitHub blips are retried** (after 5 s, 15 s and 45 s): reads and idempotent writes on network
   or 5xx errors, other writes only when the request never left the host.
 - `python3 -m codeturtle doctor` runs the same check from a terminal and exits 1 when a provider
-  can't review. It uses this machine's own logins unless `CODETURTLE_CREDENTIALS` is set; the check
-  inside each review shows what the job sees.
+  can't review. Like a review, it uses only the logins in `CODETURTLE_CREDENTIALS` (never this
+  machine's own), so in a terminal every provider reports that the secret is not set; the check inside
+  each review shows what the job sees.
 
 ## Provider logins
 
-A review can land on any pool host, so codeturtle never depends on a host's own `codex login`,
-`grok login` or saved Claude token. You sign in once; every runner and every repository then works.
+A review can land on any pool host, so codeturtle never uses a host's own `codex login`, `grok login`
+or saved Claude token: the shared logins below are its only logins. You sign in once; every runner and
+every repository then works.
 
 ```mermaid
 flowchart LR
@@ -62,8 +64,10 @@ flowchart LR
 - **When something breaks.** A refresh that fails leaves days (Codex) or hours (Grok) before reviews
   notice; the workflow run fails, so GitHub emails you. An expired or missing login fails that
   provider's health check: the review falls back to the next provider and names the fix on the PR.
-- **Without the secret** (a repository the workflow hasn't reached yet, or a terminal run), codeturtle
-  uses the host's own logins as before.
+- **Without the secret** (a workflow that doesn't pass `credentials`, a repository the `credentials`
+  workflow hasn't reached yet, or a terminal run) there are no logins: every provider fails its health
+  check, and the review fails naming the fix. A host's own logins are never used, and a CLI is never
+  started without its login from the secret.
 
 ### Setting it up (once)
 
@@ -86,14 +90,15 @@ python3 -m codeturtle credentials refresh --check   # how long each shared login
 ## A second Claude account
 
 To fall back to another Claude subscription when the first one hits its usage limit, give
-`credentials seed` that account's `claude setup-token` token as account 2 (`claude-2`). On a host
-without the shared logins, save it to `~/.codeturtle/claude-oauth-token-2` (mode 600) instead. To
-create the token without touching your main login, `CLAUDE_CONFIG_DIR=<folder> claude setup-token`
+`credentials seed` that account's `claude setup-token` token as account 2 (`claude-2`). To create
+the token without touching your main login, `CLAUDE_CONFIG_DIR=<folder> claude setup-token`
 signs in to that account in its own folder.
 
 - Every review then adds `claude-2` (shown as "Claude 2") right after `claude`, with Claude's model,
   in any repo whose `providers` list has `claude`. No repo config change is needed.
 - It runs only with its own token, never with the first account's login. Without one nothing changes.
+  (Token files in `~/.codeturtle` are only something `credentials seed` can offer to share; reviews
+  never read them.)
 - Each account keeps its own remembered usage limit in `limits.json`, so the first account is tried
   again once its limit resets.
 - Verification treats both accounts as one provider: a finding written by Claude is re-checked by
