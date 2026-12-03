@@ -42,6 +42,7 @@ flowchart LR
     W -- "access tokens only" --> R2["Repo B<br/>CODETURTLE_CREDENTIALS"]
     R1 --> J["Review job writes each CLI's login<br/>to a private folder, deletes it after"]
     R2 --> J
+    J -. "a login expired: start a run" .-> W
 ```
 
 - **Where the logins live.** As Actions secrets of this repository: `CODETURTLE_CODEX_LOGIN` (Codex's
@@ -64,6 +65,13 @@ flowchart LR
 - **When something breaks.** A refresh that fails leaves days (Codex) or hours (Grok) before reviews
   notice; the workflow run fails, so GitHub emails you. An expired or missing login fails that
   provider's health check: the review falls back to the next provider and names the fix on the PR.
+- **When the schedule slips.** GitHub runs schedules on a best-effort basis and sometimes skips them
+  for hours, which is longer than Grok's token lasts. So a review that finds a Codex or Grok login
+  expired, or with less than 2 hours left, starts the `credentials` workflow itself (unless a run is
+  already queued or started in the last 15 minutes) and says so on the PR: that review goes ahead
+  without the expired provider, and the next one (`/review` once the run has finished) has it again.
+  The review only *starts* the workflow; refreshing stays the workflow's job. This needs the optional
+  `CODETURTLE_DISPATCH_TOKEN` secret (step 3 below), which goes out with the logins.
 - **Without the secret** (a workflow that doesn't pass `credentials`, a repository the `credentials`
   workflow hasn't reached yet, or a terminal run) there are no logins: every provider fails its health
   check, and the review fails naming the fix. A host's own logins are never used, and a CLI is never
@@ -80,6 +88,12 @@ flowchart LR
    Claude account's `claude setup-token` token (or reuses the ones in `~/.codeturtle`), saves them as
    the secrets above without printing them, and starts the `credentials` workflow.
    `--device-auth` signs in with a code instead of a local browser; `--only codex` redoes one provider.
+3. Optional, recommended: create a fine-grained token with access to **this repository only** and
+   the single permission **Actions: read and write**, and save it here as the
+   `CODETURTLE_DISPATCH_TOKEN` secret. The `credentials` workflow hands it out with the logins, so a
+   review can start the workflow when the schedule slips (above). It can start, cancel and disable
+   this repository's workflows and do nothing else; every repository with the codeturtle workflow
+   receives it, so give it a short expiry and renew it.
 
 Signing in again later (a revoked login, a new account) is the same command with `--only`.
 

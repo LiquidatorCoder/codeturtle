@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import followup, github, health, limits, post, prompts, security, verify
+from . import credentials, followup, github, health, limits, post, prompts, security, verify
 from . import max_tier, state_dir
 from .config import CONFIG_PATH, DEFAULTS, matches_any, merge
 from .diff import FileChange, chunk_files, render_diff
@@ -282,6 +282,9 @@ class Reviewer:
             for name in providers:
                 h = self.health[name]
                 log(f"{label(name)}: {h.status}" + (f" ({h.detail})" if h.detail else ""))
+            # A login that expired (or nearly has) means the refresh schedule slipped: start it now,
+            # so the next review has the login, before the notes below say what to do.
+            credentials.request_refresh(providers, log=log)
         self.health_notes = [self.health[n].warning() for n in providers if self.health[n].broken]
         for note in self.health_notes:
             self.progress.note(note)

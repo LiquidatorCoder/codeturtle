@@ -218,6 +218,133 @@ class FakeResponse(io.BytesIO):
         self.close()
 
 
+class FakeAPI:
+    """api.github.com for request_refresh: the workflow's recent runs, and the dispatches it gets."""
+
+    def __init__(self, runs=(), fail=None):
+        self.runs, self.fail, self.sent = list(runs), fail, []
+
+    def __call__(self, req, timeout):
+        self.sent.append(req)
+        if self.fail:
+            raise urllib.error.HTTPError(req.full_url, self.fail, "no", {}, io.BytesIO(b'{"message":"tok-in-body"}'))
+        if req.get_method() == "POST":
+            resp = FakeResponse(b"")
+            resp.status = 204
+            return resp
+        resp = FakeResponse(json.dumps({"workflow_runs": self.runs}).encode())
+        resp.status = 200
+        return resp
+
+    def dispatched(self):
+        return [r for r in self.sent if r.get_method() == "POST"]
+
+
+def run_at(seconds_ago, status="completed"):
+    return {"status": status, "created_at": credentials.iso(time.time() - seconds_ago)}
+
+
+DISPATCH = "github_pat_dispatch-aaaaaaaaaaaaaaaaaaaa"
+
+
+class RequestRefreshTests(Base):
+
+    def use(self, dispatch=DISPATCH, **logins):
+        b = credentials.make_bundle(logins.get("codex", codex_login()), logins.get("grok", grok_login()), CLAUDE,
+                                    dispatch)
+        return self.activate(json.dumps(b))
+
+    def request(self, api, providers=("codex", "grok", "claude")):
+        with mock.patch("urllib.request.urlopen", api):
+            return credentials.request_refresh(list(providers), log=lambda m: None)
+
+    def test_an_expired_login_starts_the_workflow_on_main(self):
+        self.use(grok=grok_login(exp_hours=-1))
+        api = FakeAPI(runs=[run_at(8 * 3600)])
+        got = self.request(api)
+        self.assertEqual((got["state"], got["providers"]), ("started", ["grok"]))
+        (post,) = api.dispatched()
+        self.assertEqual(post.full_url, f"https://api.github.com/repos/{credentials.ACTION_REPO}"
+                                        f"/actions/workflows/{credentials.WORKFLOW}/dispatches")
+        self.assertEqual(json.loads(post.data), {"ref": "main"})
+        self.assertEqual(post.get_header("Authorization"), f"Bearer {DISPATCH}")
+        # Once per process: a second ask does nothing more.
+        self.request(api)
+        self.assertEqual(len(api.dispatched()), 1)
+
+    def test_a_login_close_to_expiry_starts_it_too(self):
+        self.use(grok=grok_login(exp_hours=1.5))
+        self.assertEqual(self.request(FakeAPI())["state"], "started")
+
+    def test_current_logins_ask_for_nothing(self):
+        self.use(grok=grok_login(exp_hours=3))
+        api = FakeAPI()
+        self.assertEqual(self.request(api), {})
+        self.assertEqual(api.sent, [])
+
+    def test_only_providers_this_review_uses(self):
+        self.use(grok=grok_login(exp_hours=-1))
+        api = FakeAPI()
+        self.assertEqual(self.request(api, providers=("codex", "claude")), {})
+        self.assertEqual(api.sent, [])
+
+    def test_a_run_on_its_way_or_just_finished_is_not_started_again(self):
+        for runs, state in (([run_at(30, "queued")], "running"), ([run_at(60, "in_progress")], "running"),
+                            ([run_at(5 * 60)], "recent")):
+            with self.subTest(state=state):
+                self.use(grok=grok_login(exp_hours=-1))
+                api = FakeAPI(runs=runs)
+                self.assertEqual(self.request(api)["state"], state)
+                self.assertEqual(api.dispatched(), [])
+
+    def test_without_a_dispatch_token_it_says_so_and_calls_nothing(self):
+        self.use(dispatch="", grok=grok_login(exp_hours=-1))
+        api = FakeAPI()
+        got = self.request(api)
+        self.assertEqual(got["state"], "off")
+        self.assertIn(credentials.DISPATCH_SECRET, got["detail"])
+        self.assertEqual(api.sent, [])
+
+    def test_a_refusal_never_raises_or_echoes_the_body(self):
+        self.use(grok=grok_login(exp_hours=-1))
+        got = self.request(FakeAPI(fail=403))
+        self.assertEqual(got["state"], "failed")
+        self.assertIn("403", got["detail"])
+        self.assertNotIn("tok-in-body", got["detail"])
+        self.assertNotIn(DISPATCH, got["detail"])
+
+    def test_the_pr_note_says_a_refresh_was_started(self):
+        self.use(grok=grok_login(exp_hours=-1))
+        self.request(FakeAPI())
+        h = health.check("grok")
+        self.assertEqual(h.status, "logged_out")
+        self.assertIn("this review started the `credentials` workflow", h.warning())
+        self.assertIn("/review", h.warning())
+
+    def test_without_a_request_the_note_points_at_the_workflow(self):
+        self.use(dispatch="", grok=grok_login(exp_hours=-1))
+        self.request(FakeAPI())
+        self.assertIn("has not refreshed it", health.check("grok").warning())
+
+    def test_the_dispatch_token_is_masked_and_never_reaches_a_cli(self):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), mock.patch("sys.stdout", out):
+            job = self.use()
+        self.assertIn(f"::add-mask::{DISPATCH}", out.getvalue())
+        for name in ("codex", "grok", "claude"):
+            self.assertNotIn(DISPATCH, json.dumps(providers.agent_env(name)))
+        for f in job.root.rglob("*"):
+            if f.is_file():
+                self.assertNotIn(DISPATCH, f.read_text())
+
+    def test_a_malformed_dispatch_token_drops_only_itself(self):
+        b = json.loads(bundle_text())
+        b["dispatch_token"] = ["not", "a", "token"]
+        parsed = credentials.parse_bundle(json.dumps(b))
+        self.assertNotIn("dispatch_token", parsed)
+        self.assertIn("grok", parsed)
+
+
 class RefreshTests(Base):
 
     def test_codex_refresh_keeps_the_rotated_token(self):
@@ -322,6 +449,22 @@ class RefreshMainTests(Base):
             self.assertEqual(credentials.parse_bundle(value)["codex"]["access_token"], new["tokens"]["access_token"])
         self.assertNotIn("grok: refreshed", out)  # 5.5 hours left: not due
         self.assertIn("written to 2 of 2", out)
+
+    def test_hands_out_the_dispatch_token_with_the_logins(self):
+        with mock.patch.dict(os.environ, {credentials.DISPATCH_SECRET: DISPATCH}):
+            code, calls, out = self.run_main({"grok": grok_login()}, repos=[repo("me/a")])
+        self.assertEqual(code, 0, out)
+        (handed,) = [c for c in calls if c[1] == credentials.BUNDLE_SECRET]
+        self.assertEqual(credentials.parse_bundle(handed[2])["dispatch_token"], DISPATCH)
+        self.assertIn("reviews can start this workflow", out)
+
+    def test_says_when_reviews_cannot_start_it(self):
+        with mock.patch.dict(os.environ, {credentials.DISPATCH_SECRET: ""}):
+            code, calls, out = self.run_main({"grok": grok_login()}, repos=[repo("me/a")])
+        self.assertEqual(code, 0, out)
+        self.assertIn("reviews can't start this workflow", out)
+        handed = [c for c in calls if c[1] == credentials.BUNDLE_SECRET]
+        self.assertNotIn("dispatch_token", credentials.parse_bundle(handed[0][2]))
 
     def test_forced_refresh(self):
         new = grok_login(exp_hours=6, refresh="grok-rotated")

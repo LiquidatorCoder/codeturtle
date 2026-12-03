@@ -35,6 +35,15 @@ SHARED_FIX = {
                f"last run (Actions → credentials), or {credentials.SEED_HELP}",
     "logged_out": f"its saved login was refused; {credentials.SEED_HELP}",
 }
+# When the review itself started (or found) a refresh, the fix is to wait for it, not to go looking.
+REQUESTED_FIX = {
+    "started": f"this review started the `credentials` workflow in {credentials.ACTION_REPO} to refresh it: "
+               f"comment `/review` again once that run has finished (a few minutes)",
+    "running": f"the `credentials` workflow in {credentials.ACTION_REPO} is already refreshing it: "
+               f"comment `/review` again once that run has finished (a few minutes)",
+    "recent": f"the `credentials` workflow in {credentials.ACTION_REPO} ran a few minutes ago: "
+              f"comment `/review` again; if this note comes back, check that run (Actions → credentials)",
+}
 LOGGED_IN_RE = re.compile(r"\blogged in\b", re.IGNORECASE)
 
 
@@ -59,6 +68,10 @@ class Health:
                         f"set `CODETURTLE_{name.upper()}_BIN` to use another one")
             return f"install the {name} CLI on the runner host or set `CODETURTLE_{name.upper()}_BIN`"
         why, _ = credentials.active().problem(self.provider)
+        if why == "expired":
+            asked = credentials.refresh_request()
+            if self.provider in asked.get("providers", []) and asked.get("state") in REQUESTED_FIX:
+                return REQUESTED_FIX[asked["state"]]
         return SHARED_FIX[why or "logged_out"]
 
     def warning(self) -> str:
