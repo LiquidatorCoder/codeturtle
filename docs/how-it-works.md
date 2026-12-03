@@ -88,13 +88,14 @@ can also set a minimum tier (see [Result artifact and callers](result-and-caller
 
 ```mermaid
 flowchart LR
+    AG["Antigravity<br/><code>gemini-4-neon</code>"] -- "usage limit, not logged in,<br/>or temporary errors after 2 retries" --> CX
     CX["Codex<br/><code>gpt-6-sol</code>"] -- "usage limit, not logged in,<br/>or temporary errors after 2 retries" --> GK["Grok<br/><code>grok-4.7</code>"]
     GK -- same --> CL["Claude<br/><code>claude-opus-5-5</code>"]
-    CL -- "usage limit" --> CL2["Claude 2<br/>(further account, optional)"]
+    CL -- "usage limit" --> CL2["Claude 2<br/>(second account)"]
 ```
 
-That is the default order (`codex*, grok*, claude*`: each provider's further accounts right after its
-first). A repository, a step or a single review can choose its own; see
+That is the default order (`antigravity, codex, grok, claude, claude-2`). A repository, a step or a
+single review can choose its own; see
 [Provider order](configuration.md#provider-order).
 
 The next reviewer takes over when one hits a usage or rate limit, isn't installed or logged in on the

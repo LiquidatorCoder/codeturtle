@@ -18,7 +18,7 @@ default list (they are not appended).
 
 ```json
 {
-  "providers": ["codex*", "grok*", "claude*"],
+  "providers": ["antigravity", "codex", "grok", "claude", "claude-2"],
   "tiers": {
     "full_paths": ["**/auth/**", "lib/payments/**", "**/migrations/**", ".github/workflows/**"],
     "full_if_lines_over": 600,
@@ -32,7 +32,7 @@ default list (they are not appended).
 | Key | Default |
 |---|---|
 | `authors` | `[]` (everyone; otherwise only these GitHub logins' PRs get the automatic review of a customized workflow with a `pull_request` trigger — `/review` and dispatched runs still review any PR) |
-| `providers` | `["codex*", "grok*", "claude*"]` (see [Provider order](#provider-order)) |
+| `providers` | `["antigravity", "codex", "grok", "claude", "claude-2"]` (see [Provider order](#provider-order)) |
 | `step_providers` | `{}` (providers a step tries first, e.g. `{"triage": ["grok"]}`) |
 | `models` | `codex: gpt-6-sol`, `grok: grok-4.7`, `claude: claude-opus-5-5`, `antigravity: gemini-4-neon` ([effort added](providers.md#antigravity)) |
 | `effort` | triage `low`, fast `low`, normal `medium`, full `high`, merge `low`, verify `medium` |
@@ -81,7 +81,8 @@ and Grok work the same way (`codex-2`, `grok*`). An unknown name fails the revie
 3. The `CODETURTLE_PROVIDERS` repository or organization variable, comma-separated
    (`claude*,grok`). The template passes it to the action, so one variable sets the order for every
    repository that doesn't set its own.
-4. The default, `codex*, grok*, claude*`.
+4. The default, `antigravity, codex, grok, claude, claude-2`: one account of each, plus a second
+   Claude account. Use `codex*` and the like in your own list to add every account of a provider.
 
 **Per step.** `step_providers` gives a step its own providers to try first, before the chain, for
 example a cheap model for triage and merging:
