@@ -16,6 +16,10 @@ secret; a job without the secret has no logins, and every provider says so.
   never a refresh token, so a job can't rotate anything. The action passes it in; `activate` writes
   each CLI's login into a private folder for this job (deleted at the end) and each CLI is pointed
   at its own folder only (`CODEX_HOME`, `GROK_HOME`, `CLAUDE_CONFIG_DIR`).
+- **When the schedule slips.** GitHub's schedules are best effort, and Grok's token lasts only 6 hours.
+  So the bundle can also carry `CODETURTLE_DISPATCH_TOKEN` (a token that can only start workflows here):
+  a review that finds a login expired or close to it starts the `credentials` workflow itself
+  (`request_refresh`). It never refreshes anything itself.
 """
 
 from __future__ import annotations
@@ -44,6 +48,10 @@ SOURCES = {"codex": "CODETURTLE_CODEX_LOGIN", "grok": "CODETURTLE_GROK_LOGIN",
            "claude": "CODETURTLE_CLAUDE_TOKENS"}
 ACTION_REPO = "LiquidatorCoder/codeturtle"
 WORKFLOW = "credentials.yml"
+WORKFLOW_REF = "main"  # the workflow refuses to run anywhere else
+# A token that can start this repository's workflows (fine-grained: this repository only, Actions read
+# and write). Handed out in the bundle so a review can start the `credentials` workflow itself.
+DISPATCH_SECRET = "CODETURTLE_DISPATCH_TOKEN"
 BUNDLE_VERSION = 1
 
 # Codex's own refresh request (codex-rs/login/src/auth/manager.rs).
@@ -52,6 +60,13 @@ CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 # Refresh while plenty is left, so a broken refresh workflow leaves days (Codex) or hours (Grok)
 # to notice before reviews stop: Codex tokens last 10 days, Grok's 6 hours, the workflow runs every 2.
 REFRESH_BELOW_S = {"codex": 7 * 86400, "grok": 5 * 3600}
+# A review starts the workflow itself when a login it would use has less than this left (the workflow
+# should have refreshed it hours ago: its schedule slipped or its last run failed).
+REQUEST_BELOW_S = 2 * 3600
+# ... unless the workflow is already on its way, or started this recently (its new logins reach only
+# reviews that start after it finishes, so another run would change nothing for the reviews running now).
+REQUEST_QUIET_S = 15 * 60
+GITHUB_API = "https://api.github.com"
 HTTP_TIMEOUT_S = 45
 SEED_HELP = "run `python3 -m codeturtle credentials seed` where you can sign in"
 NOT_SET = (f"{BUNDLE_ENV} is not set in this job: the workflow passes "
@@ -115,9 +130,12 @@ def expiry(provider: str, login: dict) -> float | None:
 # ---- the bundle a job gets ------------------------------------------------------------------------
 
 
-def make_bundle(codex: dict | None, grok: dict | None, claude: dict | None) -> dict:
-    """What every repository's CODETURTLE_CREDENTIALS holds: access tokens, never a refresh token."""
+def make_bundle(codex: dict | None, grok: dict | None, claude: dict | None, dispatch: str = "") -> dict:
+    """What every repository's CODETURTLE_CREDENTIALS holds: access tokens, never a refresh token,
+    and (when set up) the token that lets a review start the `credentials` workflow."""
     bundle: dict = {"version": BUNDLE_VERSION, "issued_at": iso(now())}
+    if dispatch.strip():
+        bundle["dispatch_token"] = dispatch.strip()
     if codex:
         t = codex_tokens(codex)
         bundle["codex"] = {"id_token": t.get("id_token") or "", "access_token": t["access_token"],
@@ -152,6 +170,9 @@ def parse_bundle(text: str) -> dict:
     for name in ("codex", "grok"):
         if "expires_at" in (bundle.get(name) or {}) and not isinstance(bundle[name]["expires_at"], (int, float, type(None))):
             raise CredentialError(f"{BUNDLE_SECRET}: the {name} expiry is not a number")
+    token = bundle.get("dispatch_token")
+    if token is not None and not (isinstance(token, str) and token.strip() and not any(c.isspace() for c in token.strip())):
+        bundle.pop("dispatch_token")  # a broken extra never costs the logins; reviews just can't ask for a refresh
     return bundle
 
 
@@ -161,7 +182,8 @@ def secret_strings(obj) -> list[str]:
     if isinstance(obj, dict):
         for k, v in obj.items():
             if isinstance(v, str) and len(v) >= 16 and (
-                    k in ("key", "id_token", "access_token", "refresh_token") or k.startswith("claude")):
+                    k in ("key", "id_token", "access_token", "refresh_token", "dispatch_token")
+                    or k.startswith("claude")):
                 found.append(v)
             elif isinstance(v, (dict, list)):
                 found += secret_strings(v)
@@ -247,6 +269,9 @@ class Job:
         entry = self.bundle.get(provider)
         return entry.get("expires_at") if isinstance(entry, dict) else None
 
+    def dispatch_token(self) -> str:
+        return (self.bundle.get("dispatch_token") or "").strip()
+
     def problem(self, provider: str) -> tuple[str, str]:
         """("", "") when the provider's login is here and current; else (unset|missing|expired, why)."""
         if self.error == NOT_SET:
@@ -314,6 +339,7 @@ def deactivate() -> None:
         if _JOB:
             _JOB.cleanup()
         _JOB = None
+        _REQUEST.clear()  # a request belongs to the logins it was made for
 
 
 def from_environment(log=print) -> Job:
@@ -325,6 +351,90 @@ def from_environment(log=print) -> Job:
         if not text:
             return _use({}, parent, NOT_SET)
         return activate(text, parent, log)
+
+
+# ---- asking for a refresh (a review) -------------------------------------------------------------
+
+_REQUEST: dict = {}  # this process's one request: {"state": started|running|recent|off|failed, "detail": ...}
+
+
+def due_for_request(providers: list[str], job: Job | None = None) -> list[str]:
+    """The rotating logins among `providers` (Codex, Grok) that are in the bundle and have expired or
+    have less than REQUEST_BELOW_S left."""
+    job = job or active()
+    due = []
+    for name in dict.fromkeys(providers):
+        if name not in REFRESHERS or not job.has(name):
+            continue
+        exp = job.expires_at(name)
+        if exp and exp - now() < REQUEST_BELOW_S:
+            due.append(name)
+    return due
+
+
+def _github(method: str, path: str, token: str, data: dict | None = None) -> tuple[int, dict]:
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+               "X-GitHub-Api-Version": "2022-11-28", "User-Agent": f"codeturtle/{__version__}"}
+    body = None
+    if data is not None:
+        body = json.dumps(data).encode()
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(GITHUB_API + path, body, headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as resp:
+            raw = resp.read()
+            return resp.status, (json.loads(raw) if raw else {})
+    except urllib.error.HTTPError as e:
+        # Only the status: a body is never echoed.
+        raise CredentialError(f"GitHub answered HTTP {e.code}") from None
+    except (OSError, ValueError) as e:
+        raise CredentialError(f"could not reach GitHub: {type(e).__name__}") from None
+
+
+def request_refresh(providers: list[str], log=print) -> dict:
+    """Start the `credentials` workflow when a login this review would use has expired or is close
+    to it, unless a run is already on its way or just ran. Once per process; never raises. The
+    review never refreshes anything itself: the workflow stays the only place that rotates logins."""
+    with _LOCK:
+        if _REQUEST:
+            return _REQUEST
+        job = active()
+        due = due_for_request(providers, job)
+        if not due:
+            return _REQUEST
+        token = job.dispatch_token()
+        names = ", ".join(due)
+        if not token:
+            _REQUEST.update(state="off", providers=due,
+                            detail=f"{BUNDLE_SECRET} has no dispatch token ({DISPATCH_SECRET} is not set up)")
+            log(f"Provider logins: {names} expired or close to it; can't start the `credentials` workflow: "
+                f"{_REQUEST['detail']}")
+            return _REQUEST
+        base = f"/repos/{ACTION_REPO}/actions/workflows/{WORKFLOW}"
+        try:
+            _, runs = _github("GET", f"{base}/runs?per_page=5", token)
+            for run in runs.get("workflow_runs") or []:
+                started = parse_iso(run.get("created_at")) or 0
+                if run.get("status") != "completed":
+                    _REQUEST.update(state="running", providers=due, detail="a run is already on its way")
+                    break
+                if now() - started < REQUEST_QUIET_S:
+                    _REQUEST.update(state="recent", providers=due, detail=f"a run started at {iso(started)}")
+                    break
+            else:
+                _github("POST", f"{base}/dispatches", token, {"ref": WORKFLOW_REF})
+                _REQUEST.update(state="started", providers=due, detail="started")
+        except CredentialError as e:
+            _REQUEST.update(state="failed", providers=due, detail=str(e))
+        log(f"Provider logins: {names} expired or close to it; `credentials` workflow: "
+            f"{_REQUEST['state']} ({_REQUEST['detail']})")
+        return _REQUEST
+
+
+def refresh_request() -> dict:
+    """What request_refresh did in this process ({} when it did nothing)."""
+    with _LOCK:
+        return dict(_REQUEST)
 
 
 # ---- refreshing (the credentials workflow only) ---------------------------------------------------
@@ -454,7 +564,8 @@ def refresh_main(force: list[str] | None = None, owners: list[str] | None = None
         except CredentialError as e:
             logins[name] = None
             problems.append(str(e))
-    mask([s for login in logins.values() for s in secret_strings(login)])
+    dispatch = os.environ.get(DISPATCH_SECRET, "").strip()
+    mask([s for login in logins.values() for s in secret_strings(login)] + ([dispatch] if dispatch else []))
     lines = []
     for name, refresh in REFRESHERS.items():
         login = logins[name]
@@ -497,11 +608,13 @@ def refresh_main(force: list[str] | None = None, owners: list[str] | None = None
     claude = logins.get("claude") or {}
     lines.append(f"- claude: {len(claude)} account(s)" if claude else
                  f"- claude: not set up ({SOURCES['claude']} is empty; {SEED_HELP})")
+    lines.append("- reviews can start this workflow" if dispatch else
+                 f"- reviews can't start this workflow ({DISPATCH_SECRET} is not set; README, \"Provider logins\")")
     out("Logins:\n" + "\n".join(lines))
     if check:
         return 1 if problems else 0
-    bundle = make_bundle(logins.get("codex"), logins.get("grok"), claude)
-    if set(bundle) <= {"version", "issued_at"}:
+    bundle = make_bundle(logins.get("codex"), logins.get("grok"), claude, dispatch)
+    if set(bundle) <= {"version", "issued_at", "dispatch_token"}:
         problems.append(f"no provider is set up; {SEED_HELP}")
     else:
         text = json.dumps(bundle, separators=(",", ":"))
