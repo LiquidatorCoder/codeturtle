@@ -67,7 +67,7 @@ class TemplateTests(unittest.TestCase):
     def test_shipped_template_can_be_rolled_out(self):
         self.assertEqual(fleet.check_template(TEMPLATE, "v1"), [])
         self.assertEqual(fleet.pin(TEMPLATE), "v1")
-        self.assertEqual(fleet.dispatch_inputs(TEMPLATE), ["pr", "tier", "min_tier", "request_id", "fresh"])
+        self.assertEqual(fleet.dispatch_inputs(TEMPLATE), ["pr", "tier", "min_tier", "request_id", "fresh", "providers"])
 
     def test_broken_templates_are_refused(self):
         self.assertIn("codeturtle-protocol", " ".join(fleet.check_template(TEMPLATE.replace("codeturtle-protocol: 2", ""), "v1")))

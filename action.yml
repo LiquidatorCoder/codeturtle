@@ -1,5 +1,5 @@
 name: codeturtle
-description: AI pull request review on any GitHub Actions runner, GitHub-hosted or your own (Codex → Grok → Claude on usage limits).
+description: AI pull request review on any GitHub Actions runner, GitHub-hosted or your own, with your own order of Codex, Grok and Claude.
 author: LiquidatorCoder
 
 inputs:
@@ -20,6 +20,17 @@ inputs:
     default: ""
   providers:
     description: Comma-separated provider order, overriding the repo config (e.g. "grok,claude").
+    default: ""
+  default-providers:
+    description: >-
+      Comma-separated provider order for repositories whose config names none (the template passes
+      the CODETURTLE_PROVIDERS repository or organization variable), e.g. "claude*,grok".
+    default: ""
+  review-providers:
+    description: >-
+      Providers for this review only, tried before the rest of the chain (e.g. "grok" or
+      "claude,codex"), or "only:grok" to use nothing else. A `/review grok` comment or the dispatch
+      `providers` input does the same.
     default: ""
   dry-run:
     description: Write the review to the job summary instead of posting it.
@@ -97,6 +108,8 @@ runs:
         CODETURTLE_REQUEST_ID: ${{ inputs.request-id }}
         CODETURTLE_PR: ${{ inputs.pr }}
         CODETURTLE_PROVIDERS: ${{ inputs.providers }}
+        CODETURTLE_DEFAULT_PROVIDERS: ${{ inputs.default-providers }}
+        CODETURTLE_REVIEW_PROVIDERS: ${{ inputs.review-providers }}
         CODETURTLE_DRY_RUN: ${{ inputs.dry-run }}
         CODETURTLE_FRESH: ${{ inputs.fresh }}
         CODETURTLE_RESULT_PATH: ${{ runner.temp }}/codeturtle-result/result.json

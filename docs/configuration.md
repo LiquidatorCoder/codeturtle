@@ -18,7 +18,7 @@ default list (they are not appended).
 
 ```json
 {
-  "providers": ["codex", "grok", "claude"],
+  "providers": ["codex", "grok", "claude*"],
   "tiers": {
     "full_paths": ["**/auth/**", "lib/payments/**", "**/migrations/**", ".github/workflows/**"],
     "full_if_lines_over": 600,
@@ -32,7 +32,8 @@ default list (they are not appended).
 | Key | Default |
 |---|---|
 | `authors` | `[]` (everyone; otherwise only these GitHub logins' PRs get the automatic review of a customized workflow with a `pull_request` trigger — `/review` and dispatched runs still review any PR) |
-| `providers` | `["codex", "grok", "claude"]` |
+| `providers` | `["codex", "grok", "claude*"]` (see [Provider order](#provider-order)) |
+| `step_providers` | `{}` (providers a step tries first, e.g. `{"triage": ["grok"]}`) |
 | `models` | `codex: gpt-6-sol`, `grok: grok-4.7`, `claude: claude-opus-5-5` |
 | `effort` | triage `low`, fast `low`, normal `medium`, full `high`, merge `low`, verify `medium` |
 | `verify.severities` | `["blocker", "major"]` (re-checked before posting; `[]` posts everything as written) |
@@ -53,6 +54,53 @@ default list (they are not appended).
 | `guideline_files` | `.github/codeturtle.md`, `AGENTS.md`, `CLAUDE.md` |
 | `max_inline_comments` | 25 |
 | `full_parallel` | 3 (full-tier passes at once; 1 = one after another) |
+
+## Provider order
+
+`providers` is the chain: tried in order, and the next one runs only when the one before can't
+(usage limit, no login, a temporary error that won't clear). Any provider can be left out or come
+first:
+
+| `providers` | Reviews with |
+|---|---|
+| `["claude", "grok"]` | Claude, then Grok |
+| `["claude", "claude-2", "codex"]` | two Claude accounts, then Codex |
+| `["claude*", "grok"]` | every Claude account in the logins, then Grok |
+| `["grok"]` | Grok only |
+
+`claude` is the first Claude account only; `claude-2`, `claude-3`, … are the
+[further accounts](providers.md#a-second-claude-account), and `claude*` is all of them in number
+order. An unknown name fails the review and says which one.
+
+**Where the chain comes from**, first match wins:
+
+1. The action's `providers` input (or `--providers` on the command line).
+2. `providers` in the repo's `.github/codeturtle.json`.
+3. The `CODETURTLE_PROVIDERS` repository or organization variable, comma-separated
+   (`claude*,grok`). The template passes it to the action, so one variable sets the order for every
+   repository that doesn't set its own.
+4. The default, `codex, grok, claude*`.
+
+**Per step.** `step_providers` gives a step its own providers to try first, before the chain, for
+example a cheap model for triage and merging:
+
+```json
+{ "providers": ["claude*", "codex"], "step_providers": { "triage": ["grok"], "merge": ["grok"] } }
+```
+
+Steps: `triage`, `review` (the review passes), `security`, `merge`, `verify`, `followup` (re-checking
+earlier findings). A step still falls back to the chain, so a provider at its limit never fails a
+step. Verification still prefers a provider other than the one that wrote the findings.
+
+**Per review.** Name providers after `/review`, or in the `providers` input of a dispatched run:
+
+| You comment | Reviews with |
+|---|---|
+| `/review grok` | Grok first, then the rest of the chain |
+| `/review full claude,codex` | a full review on Claude, then Codex, then the rest |
+| `/review only:grok` | Grok and nothing else, for every step (the review fails if Grok can't run) |
+
+`fresh`, the tier and the providers can come in any order (`/review fresh full grok`).
 
 ## Review only some authors
 
@@ -83,14 +131,17 @@ For use in your own workflow (`uses: LiquidatorCoder/codeturtle@v1`). See [`acti
 | `request-id` | — | Opaque correlation id echoed in the result artifact |
 | `pr` | — | PR number, for `workflow_dispatch` runs |
 | `providers` | — | Comma-separated order overriding the repo config, e.g. `grok,claude` |
+| `default-providers` | — | The order when the repo config names none (the template passes `vars.CODETURTLE_PROVIDERS`) |
+| `review-providers` | — | Providers for this review only, tried first (`grok`), or `only:grok` |
 | `dry-run` | `false` | Write the review to the job summary instead of posting it |
 | `fresh` | `false` | Review the whole PR instead of following up on the last review |
 | `credentials` | — | The `CODETURTLE_CREDENTIALS` secret (see [Provider logins](providers.md#provider-logins)) |
 
-## Runner
+## Variables
 
 | Repository variable | Default | What it does |
 |---|---|---|
+| `CODETURTLE_PROVIDERS` | — | The [provider order](#provider-order) for every repository whose config names none, e.g. `claude*,grok` |
 | `CODETURTLE_RUNS_ON` | `ubuntu-latest` | Where reviews run: one label (`macos-latest`, `ci-pool`) or a JSON list (`["self-hosted", "ci-pool"]`). Set it instead of editing `runs-on`, so the workflow stays [in sync](fleet-and-releases.md). See [Runners](providers.md#runners) |
 
 ## Runner environment

@@ -45,6 +45,9 @@ Code harness does exactly this before it signs a review.
   lowers it, and a `/review fast` override is lifted to it too. `request_id` (1-128 of
   `A-Za-z0-9._:-`) is echoed in the result and in the dispatched run's title
   (`codeturtle PR <n> <request_id>`), so a caller can find the run it started.
+- `workflow_dispatch` input `providers` (or the action input `review-providers`): providers for this
+  review, tried before the rest of the chain (`grok`, `claude,codex`), or `only:grok` for nothing else.
+  An unknown name fails the run. See [Provider order](configuration.md#provider-order).
 - A PR description containing `<!-- codeturtle:min-tier=full -->` raises an automatic PR-open review
   the same way (it can only make the review deeper); the template has none, so this applies only to a
   customized workflow with a `pull_request` trigger.

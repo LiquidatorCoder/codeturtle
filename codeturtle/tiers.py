@@ -8,10 +8,13 @@ from dataclasses import dataclass
 from . import TIERS, max_tier, tier_rank
 from .config import matches_any
 from .diff import FileChange
+from .providers import parse_request
 
-# `/review`, `/review full`, `/review fresh`, `/review fresh full`. "fresh" reviews the whole PR
-# instead of following up on the last review.
-COMMAND_RE = re.compile(r"^\s*/review(\s+fresh)?(?:\s+(fast|normal|full))?\s*$", re.IGNORECASE)
+# `/review`, then in any order at most one of each: `fresh` (review the whole PR instead of
+# following up on the last review), a tier (`fast`, `normal`, `full`), and providers for this
+# review (`grok`, `claude,codex`: these first, the rest of the chain as backup; `only:grok`: nothing
+# else). `/review fresh full grok`. Anything else on the line means it is not a command.
+COMMAND_RE = re.compile(r"^\s*/review((?:\s+\S+)*)\s*$", re.IGNORECASE)
 LABEL_PREFIX = "review:"
 
 
@@ -64,23 +67,51 @@ def raise_floor(floor: str, reason: str, min_tier: str | None) -> tuple[str, str
     return min_tier, f"minimum tier {min_tier} requested by the caller ({reason})"
 
 
-def _command(body: str):
+@dataclass
+class Command:
+    tier: str | None = None
+    fresh: bool = False
+    providers: tuple[str, ...] = ()
+    only: bool = False
+
+
+def command(body: str) -> Command | None:
+    """The `/review` command on the comment's first line, or None when it is not one."""
     first = (body or "").strip().splitlines()[0] if (body or "").strip() else ""
-    return COMMAND_RE.match(first)
+    m = COMMAND_RE.match(first)
+    if not m:
+        return None
+    cmd, seen = Command(), set()
+    for token in m.group(1).split():
+        word = token.lower()
+        if word == "fresh":
+            what = "fresh"
+            cmd.fresh = True
+        elif word in TIERS:
+            what = "tier"
+            cmd.tier = word
+        else:
+            what = "providers"
+            request = parse_request(word)
+            if not request or not request[0]:
+                return None
+            cmd.providers, cmd.only = tuple(request[0]), request[1]
+        if what in seen:
+            return None
+        seen.add(what)
+    return cmd
 
 
 def parse_command(body: str) -> tuple[bool, str | None]:
-    """`/review [fresh] [<tier>]` on the comment's first line -> (is_command, tier or None)."""
-    m = _command(body)
-    if not m:
-        return False, None
-    return True, (m.group(2) or "").lower() or None
+    """`/review [fresh] [<tier>] [<providers>]` on the comment's first line -> (is_command, tier or None)."""
+    cmd = command(body)
+    return (True, cmd.tier) if cmd else (False, None)
 
 
 def wants_fresh(body: str) -> bool:
     """`/review fresh ...`: review the whole PR, not just what changed since the last review."""
-    m = _command(body)
-    return bool(m and m.group(1))
+    cmd = command(body)
+    return bool(cmd and cmd.fresh)
 
 
 def label_override(labels: list[str]) -> str | None:

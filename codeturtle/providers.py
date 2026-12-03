@@ -197,13 +197,55 @@ def claude_accounts() -> list[str]:
 
 
 def expand(names: list[str]) -> list[str]:
-    """The configured providers plus the further Claude accounts in the job's logins, right after
-    `claude`, so a review moves on to the next account when the first one hits its usage limit."""
-    names = list(dict.fromkeys(names))
-    if "claude" not in names:
-        return names
-    i = names.index("claude") + 1
-    return names[:i] + [a for a in claude_accounts() if a not in names] + names[i:]
+    """The providers a chain names, each account once. `claude*` stands for `claude` plus every
+    further Claude account in the job's logins (`claude-2`, ...) that the list doesn't name
+    elsewhere, so a review moves on to the next account when the first one hits its usage limit.
+    A plain `claude` is that one account only."""
+    named = {n for n in names if not n.endswith("*")}
+    out: list[str] = []
+    for name in names:
+        if name.endswith("*"):
+            base = name[:-1]
+            extra = claude_accounts() if base == "claude" else []
+            out += [base] + [a for a in extra if a not in named]
+        else:
+            out.append(name)
+    return list(dict.fromkeys(out))
+
+
+def prefer(names: list[str], first: list[str]) -> list[str]:
+    """`first` ahead of the rest of `names` (a review's request: these first, the rest as backup)."""
+    return list(dict.fromkeys([*first, *names]))
+
+
+def known(name: str) -> bool:
+    """A name a chain may use: a provider, a further Claude account, or `<provider>*`."""
+    return bool(PROVIDER_NAME_RE.fullmatch(name)) and kind(name.rstrip("*")) in RUNNERS
+
+
+def check_names(names, where: str) -> list[str]:
+    """`names` as a clean list; ProviderError naming `where` when one isn't a known provider."""
+    if isinstance(names, str) or not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+        raise ProviderError(f"{where} must be a list of provider names, e.g. [\"claude\", \"grok\"]")
+    clean = [n.strip().lower() for n in names if n.strip()]
+    bad = [n for n in clean if not known(n)]
+    if bad:
+        raise ProviderError(f"{where} names unknown provider(s) {', '.join(map(repr, bad))}; "
+                            f"known: {', '.join(RUNNERS)}, claude-2 (claude-3, ...), and claude* for every Claude account")
+    return clean
+
+
+def parse_request(text: str) -> tuple[list[str], bool] | None:
+    """A review's own provider request: `grok` or `claude,codex` (these first, the rest of the
+    chain as backup), or `only:grok` (nothing else). ([], False) when empty; None when invalid."""
+    text = (text or "").strip().lower()
+    only = text.startswith("only:")
+    names = [n.strip() for n in (text[5:] if only else text).split(",")]
+    if not text:
+        return [], False
+    if not all(names) or not all(known(n) for n in names):
+        return None
+    return list(dict.fromkeys(names)), only
 
 
 def agent_env(provider: str | None = None) -> dict:
@@ -418,6 +460,19 @@ def run_claude(call: Call, model: str, name: str = "claude") -> dict | None:
 
 
 RUNNERS = {"codex": run_codex, "grok": run_grok, "claude": run_claude}
+PROVIDER_NAME_RE = re.compile(r"[a-z]+(?:-[1-9]\d*|\*)?")
+# The steps a chain can order differently (the config's `step_providers`).
+STEPS = ("triage", "review", "security", "merge", "verify", "followup")
+
+
+def step_of(call_kind: str) -> str:
+    """The step a call belongs to: "full:correctness" and "normal" are review passes,
+    "full:security" the security pass, the rest are named after themselves."""
+    if call_kind in ("security", "full:security"):
+        return "security"
+    if call_kind in ("fast", "normal", "full") or call_kind.startswith("full:"):
+        return "review"
+    return call_kind
 
 
 def runner_for(name: str):
@@ -457,6 +512,7 @@ class Chain:
     providers: list[str]
     models: dict
     log: callable = print
+    steps: dict = field(default_factory=dict)  # step -> providers tried first for it, then `providers`
     limit_notes: list[str] = field(default_factory=list)  # providers that hit a usage limit in this review
     used: list[str] = field(default_factory=list)
     calls: int = 0  # model CLI invocations, every attempt counted
@@ -477,7 +533,16 @@ class Chain:
 
     def __post_init__(self):
         # A further Claude account without its own model entry uses Claude's.
-        self.models = {**{n: model_for(self.models, n) for n in self.providers}, **self.models}
+        self.models = {**{n: model_for(self.models, n) for n in self.all}, **self.models}
+
+    @property
+    def all(self) -> list[str]:
+        """Every provider some step may use: the chain, then any only a step's own list names."""
+        return list(dict.fromkeys([*self.providers, *(n for names in self.steps.values() for n in names)]))
+
+    def chain_for(self, step: str | None) -> list[str]:
+        """The order a step tries providers in: its own list first, then the chain."""
+        return list(dict.fromkeys([*self.steps.get(step, []), *self.providers])) if step else self.providers
 
     # ---- running a call ----------------------------------------------------------------------
 
@@ -487,31 +552,33 @@ class Chain:
         an independent check by a different model; they are still used when no other can run.
         Another account of an avoided provider runs the same model, so it is avoided too."""
         rounds = 0
+        step = step_of(call.kind)
         while True:
-            for name in self.order(avoid):
+            for name in self.order(avoid, step):
                 result = self._attempt(name, call)
                 if result is not None:
                     return result
             rounds += 1
-            if self.order(avoid) and rounds < 3:
+            if self.order(avoid, step) and rounds < 3:
                 continue  # a short limit ("retry after 5s") reset meanwhile
             if not (wait and self._wait_for_reset()):
                 raise self._out_of_providers()
             rounds = 0
 
-    def order(self, avoid=()) -> list[str]:
-        """Providers still worth trying, best first: healthy ones in the configured order (those in
-        `avoid` last among them), then ones an earlier review saw at their limit, then ones the
-        health check flagged."""
+    def order(self, avoid=(), step: str | None = None) -> list[str]:
+        """Providers still worth trying for `step`, best first: healthy ones in the configured order
+        (those in `avoid` last among them), then ones an earlier review saw at their limit, then
+        ones the health check flagged."""
         now = self.clock()
+        names = self.chain_for(step)
 
         def rank(name: str) -> tuple:
             health = 2 if name in self.broken else 1 if self.remembered.get(name, 0) > now else 0
-            return health, kind(name) in avoided, self.providers.index(name)
+            return health, kind(name) in avoided, names.index(name)
 
         avoided = {kind(n) for n in avoid}
 
-        return sorted((n for n in self.providers if not self._skipped(n)), key=rank)
+        return sorted((n for n in names if not self._skipped(n)), key=rank)
 
     def _skipped(self, name: str) -> bool:
         if name in self.down:
@@ -621,7 +688,7 @@ class Chain:
     def describe(self) -> list[str]:
         """One phrase per provider this review could not use, in the configured order."""
         parts = []
-        for name in self.providers:
+        for name in self.all:
             if name in self.limited:
                 reset = self.limited[name]
                 parts.append(f"{label(name)} is at its usage limit"
@@ -633,9 +700,10 @@ class Chain:
     def at_limit(self) -> list[tuple[str, float | None]]:
         """(provider, reset) for each provider not used because of a usage limit: limits hit in
         this review, and remembered ones skipped in favour of a provider later in the order."""
-        first_used = min((self.providers.index(p) for p in self.used), default=len(self.providers))
+        names = self.all
+        first_used = min((names.index(p) for p in self.used if p in names), default=len(names))
         out = []
-        for i, name in enumerate(self.providers):
+        for i, name in enumerate(names):
             if name in self.limited:
                 out.append((name, self.limited[name]))
             elif name in self.remembered and i < first_used:
@@ -646,7 +714,7 @@ class Chain:
         parts = self.describe()
         if not parts:
             return ProviderError("no providers configured")
-        if any(n in self.limited for n in self.providers):
+        if any(n in self.limited for n in self.all):
             now = self.clock()
             resets = [r for r in self.limited.values() if r is not None and r > now]
             return AllLimited(parts, retry_at=min(resets) if resets else None)

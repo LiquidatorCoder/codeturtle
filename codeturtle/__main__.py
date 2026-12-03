@@ -59,6 +59,7 @@ def _action() -> int:
             min_tier_input=os.environ.get("CODETURTLE_MIN_TIER", ""),
             request_id_input=os.environ.get("CODETURTLE_REQUEST_ID", ""),
             fresh_input=os.environ.get("CODETURTLE_FRESH", ""),
+            providers_input=os.environ.get("CODETURTLE_REVIEW_PROVIDERS", ""),
         )
     except BadRequest as e:
         log(f"Bad request: {e}")
@@ -70,7 +71,8 @@ def _action() -> int:
         log(f"Unknown tier {req.override!r}; expected one of {', '.join(TIERS)}")
         return 1
     dry_run = os.environ.get("CODETURTLE_DRY_RUN", "").lower() == "true"
-    return Reviewer(req, providers_arg(os.environ.get("CODETURTLE_PROVIDERS")), dry_run).run()
+    return Reviewer(req, providers_arg(os.environ.get("CODETURTLE_PROVIDERS")), dry_run,
+                    default_providers=providers_arg(os.environ.get("CODETURTLE_DEFAULT_PROVIDERS"))).run()
 
 
 def main(argv: list[str]) -> int:
