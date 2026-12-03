@@ -14,6 +14,7 @@ from unittest import mock
 from codeturtle import credentials, fleet, github, health, providers
 from codeturtle.__main__ import action
 
+from tests import logins
 from tests.logins import CLAUDE, SCOPE, bundle_text, codex_login, grok_login, jwt
 
 
@@ -23,6 +24,7 @@ class Base(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         credentials.deactivate()  # never a job left over from another test
+        logins.sandbox_starts(self)
         patcher = mock.patch.dict(os.environ, {"CODETURTLE_HOME": str(self.tmp / "state")})
         patcher.start()
         self.addCleanup(patcher.stop)

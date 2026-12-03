@@ -1,11 +1,14 @@
 """Pinned model CLIs, so a review runs the same Codex, Grok and Claude on every runner host.
 
 Each CLI is downloaded once per host from its vendor's release, checked against the SHA-256 pinned
-here, and kept in `<state dir>/tools/<cli>/<version>/`. A host needs nothing installed beforehand.
+here, and kept in `<state dir>/tools/<cli>/<version>/` with the files it needs beside it (EXTRAS:
+Codex's bubblewrap on Linux). A host needs nothing installed beforehand. A GitHub-hosted runner
+starts empty, so the action keeps this folder in the Actions cache under `cache_key()`.
 `CODETURTLE_<NAME>_BIN` still points a CLI at a binary of your choice, and `CODETURTLE_CLIS=path`
 uses whatever is on PATH instead (the behaviour before 1.8).
 
-To move to a newer CLI, change its version and every platform's checksum together, and run
+To move to a newer CLI, change its version and every platform's checksum together (for Codex also
+the bwrap checksums in EXTRAS), and run
 `python3 -m codeturtle tools` on the Mac to check that the pins download.
 """
 
@@ -84,6 +87,24 @@ PINS: dict[str, tuple[str, dict[str, Asset]]] = {
     }),
 }
 
+# Files a CLI needs next to its binary, per platform: (path beside the binary, download). Codex runs
+# every command under bubblewrap on Linux: the host's `bwrap` if it has one on PATH, else the one
+# next to the Codex binary. OpenAI publishes that build with each release, so a Linux host needs no
+# bubblewrap package (see sandbox.py for the kernel setting it may still need).
+BWRAP_URL = f"https://github.com/openai/codex/releases/download/rust-v{CODEX}/bwrap-%s.tar.gz"
+EXTRAS: dict[str, dict[str, list[tuple[str, Asset]]]] = {
+    "codex": {
+        "linux-x64": [("codex-resources/bwrap", Asset(
+            BWRAP_URL % "x86_64-unknown-linux-musl",
+            "7fea0a2cca5be1448fb729457e26c96c2486ffb27ddea19fac0aebf0a959943e",
+            "bwrap-x86_64-unknown-linux-musl"))],
+        "linux-arm64": [("codex-resources/bwrap", Asset(
+            BWRAP_URL % "aarch64-unknown-linux-musl",
+            "030656aeb4d3677a26d38635f664e34ac23d0e3cb41fca50a851eb608b771a6b",
+            "bwrap-aarch64-unknown-linux-musl"))],
+    },
+}
+
 
 class ToolError(Exception):
     """A pinned CLI could not be installed on this host."""
@@ -131,6 +152,30 @@ def installed_path(cli: str) -> Path:
     return tools_dir() / cli / version / cli
 
 
+def extras_for(cli: str, plat: str | None = None) -> list[tuple[str, Asset]]:
+    """The files `cli` needs beside its binary on this host (or on `plat`)."""
+    return EXTRAS.get(cli, {}).get(plat if plat is not None else host_platform(), [])
+
+
+def cache_key(plat: str | None = None) -> str:
+    """The Actions cache key for this host's pinned CLIs: it changes with any pin."""
+    plat = plat if plat is not None else host_platform()
+    pins = []
+    for cli, (version, assets) in sorted(PINS.items()):
+        pins += [cli, version, *(a.sha256 for a in assets.values())]
+        pins += [f"{rel}={a.sha256}" for rel, a in extras_for(cli, plat)]
+    digest = hashlib.sha256("\n".join(pins).encode()).hexdigest()[:16]
+    return f"codeturtle-tools-{plat or 'unknown'}-{digest}"
+
+
+def _executable(path: Path) -> bool:
+    return path.is_file() and os.access(path, os.X_OK)
+
+
+def _complete(cli: str, target: Path) -> bool:
+    return _executable(target) and all(_executable(target.parent / rel) for rel, _ in extras_for(cli))
+
+
 def _download(url: str, dest: Path) -> str:
     """Stream `url` into `dest`; return its SHA-256."""
     digest = hashlib.sha256()
@@ -169,7 +214,7 @@ def ensure(cli: str, log=print) -> str:
     if cli not in PINS:
         raise ToolError(f"no pinned version of {cli}")
     target = installed_path(cli)
-    if target.is_file() and os.access(target, os.X_OK):
+    if _complete(cli, target):
         return str(target)
     version, asset = asset_for(cli)
     try:
@@ -180,27 +225,36 @@ def ensure(cli: str, log=print) -> str:
 
 def _install(cli: str, version: str, asset: Asset, target: Path, log) -> str:
     with _lock(target.parent.parent / f".{version}.lock"):
-        if target.is_file() and os.access(target, os.X_OK):
+        if _complete(cli, target):
             return str(target)  # another job on this host installed it while we waited
-        target.parent.mkdir(parents=True, exist_ok=True)
         log(f"Installing {cli} {version} on this runner (once per host)")
-        with tempfile.TemporaryDirectory(dir=target.parent, prefix=".download-") as tmp:
-            raw = Path(tmp) / "download"
-            try:
-                got = _download(asset.url, raw)
-            except OSError as e:
-                raise ToolError(f"could not download {cli} {version}: {e}") from e  # not a disk problem
-            if got != asset.sha256:
-                raise ToolError(f"{cli} {version} download does not match its pinned SHA-256 "
-                                f"(got {got[:12]}…, want {asset.sha256[:12]}…); not installed")
-            binary = Path(tmp) / cli
-            if asset.member:
-                _extract(raw, asset.member, binary)
-            else:
-                raw.rename(binary)
-            binary.chmod(0o755)
-            os.replace(binary, target)
+        if not _executable(target):
+            _fetch(asset, target, f"{cli} {version}")
+        for rel, extra in extras_for(cli):  # also added to a CLI installed before it needed them
+            if not _executable(target.parent / rel):
+                _fetch(extra, target.parent / rel, f"{cli} {version} {Path(rel).name}")
     return str(target)
+
+
+def _fetch(asset: Asset, dest: Path, what: str) -> None:
+    """Download `asset`, check its pin and put the executable at `dest` in one step."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".download-") as tmp:
+        raw = Path(tmp) / "download"
+        try:
+            got = _download(asset.url, raw)
+        except OSError as e:
+            raise ToolError(f"could not download {what}: {e}") from e  # not a disk problem
+        if got != asset.sha256:
+            raise ToolError(f"{what} download does not match its pinned SHA-256 "
+                            f"(got {got[:12]}…, want {asset.sha256[:12]}…); not installed")
+        binary = Path(tmp) / dest.name
+        if asset.member:
+            _extract(raw, asset.member, binary)
+        else:
+            raw.rename(binary)
+        binary.chmod(0o755)
+        os.replace(binary, dest)
 
 
 def main(log=print) -> int:

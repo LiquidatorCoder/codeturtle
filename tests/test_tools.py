@@ -54,6 +54,15 @@ class ToolTests(unittest.TestCase):
         patcher = mock.patch.dict(tools.PINS, {cli: (version, {tools.host_platform(): asset})})
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.extras(cli)
+
+    def extras(self, cli, *files):
+        """Pin the files `cli` needs beside it on this host to `files` ((path, payload), ...)."""
+        extra = [(rel, tools.Asset(f"https://example.test/{rel}", hashlib.sha256(payload).hexdigest()))
+                 for rel, payload in files]
+        patcher = mock.patch.dict(tools.EXTRAS, {cli: {tools.host_platform(): extra}})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_every_pin_is_complete(self):
         for cli, (version, assets) in tools.PINS.items():
@@ -64,6 +73,54 @@ class ToolTests(unittest.TestCase):
                 self.assertRegex(asset.sha256, r"\A[0-9a-f]{64}\Z")
                 self.assertTrue(asset.url.startswith("https://"))
                 self.assertIn(version, asset.url)
+
+    def test_every_extra_is_pinned_to_the_cli_version(self):
+        for cli, platforms in tools.EXTRAS.items():
+            version, assets = tools.PINS[cli]
+            for plat, extras in platforms.items():
+                self.assertIn(plat, assets, f"{cli} has no {plat} build for its extras")
+                for rel, asset in extras:
+                    self.assertFalse(rel.startswith("/") or ".." in rel)
+                    self.assertRegex(asset.sha256, r"\A[0-9a-f]{64}\Z")
+                    self.assertTrue(asset.url.startswith("https://"))
+                    self.assertIn(version, asset.url)
+        self.assertEqual([rel for rel, _ in tools.extras_for("codex", "linux-x64")], ["codex-resources/bwrap"])
+        self.assertEqual(tools.extras_for("codex", "darwin-arm64"), [])
+
+    def test_installs_the_files_a_cli_needs_beside_it(self):
+        self.pin("codex", b"codex")
+        self.extras("codex", ("codex-resources/bwrap", b"bwrap"))
+        payloads = {"https://example.test/codex": b"codex", "https://example.test/codex-resources/bwrap": b"bwrap"}
+        fetched = []
+
+        def download(url, dest):
+            fetched.append(url)
+            Path(dest).write_bytes(payloads[url])
+            return hashlib.sha256(payloads[url]).hexdigest()
+
+        with mock.patch.object(tools, "_download", download):
+            path = Path(tools.ensure("codex", log=lambda m: None))
+            self.assertEqual((path.parent / "codex-resources" / "bwrap").read_bytes(), b"bwrap")
+            self.assertTrue(os.access(path.parent / "codex-resources" / "bwrap", os.X_OK))
+            self.assertEqual(len(fetched), 2)
+            # A host that installed Codex before it needed bwrap gets only bwrap.
+            (path.parent / "codex-resources" / "bwrap").unlink()
+            tools.ensure("codex", log=lambda m: None)
+            self.assertEqual(fetched[2:], ["https://example.test/codex-resources/bwrap"])
+            tools.ensure("codex", log=lambda m: None)
+            self.assertEqual(len(fetched), 3)
+
+    def test_cache_key_follows_the_pins(self):
+        key = tools.cache_key("linux-x64")
+        self.assertTrue(key.startswith("codeturtle-tools-linux-x64-"))
+        self.assertEqual(key, tools.cache_key("linux-x64"))
+        self.assertNotEqual(key, tools.cache_key("darwin-arm64"))
+        version, assets = tools.PINS["grok"]
+        with mock.patch.dict(tools.PINS, {"grok": ("9.9.9", assets)}):
+            self.assertNotEqual(key, tools.cache_key("linux-x64"))
+        bumped = [("codex-resources/bwrap", tools.Asset("https://example.test/b", "0" * 64))]
+        with mock.patch.dict(tools.EXTRAS, {"codex": {"linux-x64": bumped}}):
+            self.assertNotEqual(key, tools.cache_key("linux-x64"))
 
     def test_installs_once_and_reuses_it(self):
         payload = tarball("codex-test-triple", b"#!/bin/sh\necho codex\n")

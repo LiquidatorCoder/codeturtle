@@ -14,9 +14,10 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
-from . import credentials, limits, tools
+from . import credentials, limits, sandbox, tools
 from .providers import (
-    SETUP_RE, MissingCLI, ProviderError, find_bin, kind, label, model_for, parse_json, run_process,
+    SETUP_RE, MissingCLI, NoSandbox, ProviderError, find_bin, kind, label, model_for, parse_json,
+    require_sandbox, run_process,
 )
 
 STATUS_COMMAND = {
@@ -50,15 +51,17 @@ LOGGED_IN_RE = re.compile(r"\blogged in\b", re.IGNORECASE)
 @dataclass
 class Health:
     provider: str
-    status: str  # ok | missing | logged_out | unknown (the check itself could not tell)
+    status: str  # ok | missing | no_sandbox | logged_out | unknown (the check itself could not tell)
     detail: str = ""
 
     @property
     def broken(self) -> bool:
-        return self.status in ("missing", "logged_out")
+        return self.status in ("missing", "no_sandbox", "logged_out")
 
     def fix(self) -> str:
         name = kind(self.provider)
+        if self.status == "no_sandbox":
+            return sandbox.FIX
         if self.status == "missing":
             override = f"CODETURTLE_{name.upper()}_BIN"
             if os.environ.get(override):
@@ -76,7 +79,8 @@ class Health:
 
     def warning(self) -> str:
         """The note shown on the PR for a broken provider."""
-        problem = "its CLI is not installed" if self.status == "missing" else "it is not logged in"
+        problem = {"missing": "its CLI is not installed",
+                   "no_sandbox": "its read-only sandbox can't start"}.get(self.status, "it is not logged in")
         return f"⚠️ {label(self.provider)} can't review on this runner: {problem}. To fix it, {self.fix()}."
 
 
@@ -96,6 +100,11 @@ def check(provider: str) -> Health:
         binary = find_bin(cli)
     except MissingCLI as e:
         return Health(provider, "missing", str(e))
+    if cli == "codex":
+        try:
+            require_sandbox(binary)
+        except NoSandbox as e:
+            return Health(provider, "no_sandbox", str(e))
     with tempfile.TemporaryDirectory(prefix="codeturtle-health-") as tmp:
         try:
             code, out, err = run_process([binary, *STATUS_COMMAND[cli]], "", tmp, TIMEOUT_S, provider=provider)
@@ -133,7 +142,8 @@ def doctor(providers: list[str], models: dict, out=print) -> int:
     results = check_all(providers)
     remembered = limits.active()
     width = max((len(label(p)) for p in providers), default=0)
-    state = {"ok": "ok", "missing": "NOT INSTALLED", "logged_out": "NOT LOGGED IN", "unknown": "unknown"}
+    state = {"ok": "ok", "missing": "NOT INSTALLED", "no_sandbox": "NO SANDBOX", "logged_out": "NOT LOGGED IN",
+             "unknown": "unknown"}
     for name in providers:
         h = results[name]
         line = f"{label(name):<{width}}  {model_for(models, name):<18} {state[h.status]}"
