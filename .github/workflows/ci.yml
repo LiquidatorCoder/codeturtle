@@ -36,3 +36,26 @@ jobs:
 
       - name: Unit tests
         run: python3 -m unittest discover -s tests -t . -v
+
+  linux:
+    # GitHub-hosted Linux, where most reviews run: the tests, and Codex's read-only sandbox starting
+    # the way a review starts it (24.04 has no system bwrap and restricts user namespaces).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -t .
+
+      - name: Codex sandbox starts
+        run: |
+          python3 - <<'PY'
+          from codeturtle import providers, tools
+          providers.require_sandbox(tools.ensure("codex"))
+          print("Codex's read-only sandbox starts on this runner")
+          PY

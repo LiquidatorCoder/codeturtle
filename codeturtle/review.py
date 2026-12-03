@@ -149,7 +149,7 @@ class Reviewer:
         self.result.set_pr(pr)
         head_repo = (pr.get("head") or {}).get("repo") or {}
         if head_repo.get("full_name") != req.repo:
-            return "PR comes from a fork; codeturtle never reviews fork code on a self-hosted runner"
+            return "PR comes from a fork; codeturtle never runs fork code next to your AI logins"
         if pr.get("state") != "open":
             return "PR is not open"
         labels = [label["name"] for label in pr.get("labels", [])]
@@ -626,7 +626,8 @@ class Reviewer:
         limited = [label(n) + (f" (until {limits.fmt_time(r)})" if r else "") for n, r in chain.at_limit()]
         if limited:
             used += f" · usage limit: {', '.join(limited)}"
-        why = {"setup": "could not authenticate", "missing": "not installed", "transient": "temporary errors"}
+        why = {"setup": "could not authenticate", "missing": "not installed", "sandbox": "no sandbox",
+               "transient": "temporary errors"}
         down = [f"{label(n)} ({why[chain.down[n][0]]})" for n in chain.providers if n in chain.down]
         if down:
             used += f" · unavailable: {', '.join(down)}"

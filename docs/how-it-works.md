@@ -2,7 +2,7 @@
 
 [← Back to the README](../README.md)
 
-Every review is one GitHub Actions job on one of your self-hosted runners. It reads the PR, picks how
+Every review is one GitHub Actions job, on GitHub's runners or your own. It reads the PR, picks how
 deep to look, asks your AI subscriptions to review it, double-checks the serious findings, and posts
 one comment-only PR review.
 
@@ -12,7 +12,7 @@ one comment-only PR review.
 flowchart TD
     A["A <code>/review</code> comment<br/>or a dispatched run"] --> B{"Job's <code>if</code>:<br/>trusted commenter<br/>or a dispatch?"}
     B -- no --> X["No job starts"]
-    B -- yes --> C["Runner picks up the job<br/>(Mac or Linux, any pool host)"]
+    B -- yes --> C["Runner picks up the job<br/>(GitHub-hosted, or your Mac or Linux)"]
     C --> D["Write this job's provider logins<br/>to a private folder"]
     D --> E["Health check: is each CLI<br/>installed and logged in?"]
     E --> F["Choose the tier<br/>override → rule floor → triage"]
@@ -94,7 +94,7 @@ flowchart LR
 ```
 
 The next reviewer takes over when one hits a usage or rate limit, isn't installed or logged in on the
-runner, or keeps failing with a temporary error (model at capacity, server error, network drop) after
+runner (or, for Codex, can't start its read-only sandbox there), or keeps failing with a temporary error (model at capacity, server error, network drop) after
 two retries. Each switch is shown on the PR. Any other failure (timeout, crash, unusable output) stops
 the review and says so on the PR. See [Providers and logins](providers.md) for health checks,
 remembered limits and the second Claude account.

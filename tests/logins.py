@@ -3,8 +3,9 @@
 import base64
 import json
 import time
+from unittest import mock
 
-from codeturtle import credentials
+from codeturtle import credentials, sandbox
 
 
 def jwt(exp: float, **claims) -> str:
@@ -37,8 +38,17 @@ def bundle_text(**over) -> str:
     return json.dumps(b)
 
 
+def sandbox_starts(test):
+    """Codex's sandbox counts as starting during `test`: on a Linux host the real check would run
+    the fake CLIs a test uses (sandbox.py has its own tests)."""
+    patcher = mock.patch.object(sandbox, "problem", return_value="")
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
 def use(test, parent: str, **over):
     """Give `test` a job with these logins (every provider by default), removed when it ends."""
+    sandbox_starts(test)
     test.addCleanup(credentials.deactivate)  # also takes away a job set up on first use
     return credentials.activate(bundle_text(**over), parent, log=lambda m: None)
 

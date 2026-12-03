@@ -26,7 +26,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import credentials, limits, state_dir, tools
+from . import credentials, limits, sandbox, state_dir, tools
 
 SCHEMA_DIR = Path(__file__).resolve().parent.parent / "schemas"
 
@@ -130,6 +130,10 @@ class SetupError(Exception):
 
 class MissingCLI(SetupError):
     """The provider's CLI is not installed (or not where CODETURTLE_<NAME>_BIN says)."""
+
+
+class NoSandbox(SetupError):
+    """The CLI's read-only sandbox can't start on this host, so it could not read the code."""
 
 
 class TransientError(Exception):
@@ -323,12 +327,22 @@ def parse_json(text: str) -> dict | None:
     return None
 
 
+def require_sandbox(codex: str) -> None:
+    """NoSandbox unless Codex's read-only sandbox starts here: without it every command Codex runs
+    fails, and its review would quietly miss the code (sandbox.py)."""
+    why = sandbox.problem(codex, agent_env(), log=lambda m: print(m, flush=True))
+    if why:
+        raise NoSandbox(f"Codex: its read-only sandbox can't start on this runner ({why})")
+
+
 def run_codex(call: Call, model: str) -> dict | None:
     require_login("codex")
+    codex = find_bin("codex")
+    require_sandbox(codex)
     with tempfile.TemporaryDirectory(prefix="codeturtle-codex-") as tmp:
         last = Path(tmp) / "last.json"
         cmd = [
-            find_bin("codex"), "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
+            codex, "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
             "-s", "read-only", "-C", call.cwd, "-m", model,
             "-c", f"model_reasoning_effort={call.effort}",
             "--output-schema", str(SCHEMA_DIR / f"{call.schema}.schema.json"),
@@ -433,6 +447,7 @@ def valid(schema: str, data: dict | None) -> bool:
 DOWN_REASONS = {
     "setup": "could not authenticate on this runner",
     "missing": "is not installed on this runner",
+    "sandbox": "can't start its read-only sandbox on this runner",
     "transient": "kept failing with a temporary error",
 }
 
@@ -528,7 +543,8 @@ class Chain:
                 return None
             except SetupError as e:
                 self.log(f"[{call.kind}] {e}")
-                self._mark_down(name, "missing" if isinstance(e, MissingCLI) else "setup", str(e))
+                why = "missing" if isinstance(e, MissingCLI) else "sandbox" if isinstance(e, NoSandbox) else "setup"
+                self._mark_down(name, why, str(e))
                 return None
             except TransientError as e:
                 self.log(f"[{call.kind}] {e}")

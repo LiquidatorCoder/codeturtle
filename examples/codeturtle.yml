@@ -1,4 +1,5 @@
-# Copy to .github/workflows/codeturtle.yml in any repo on the self-hosted runner pool (macci add owner/repo).
+# Copy to .github/workflows/codeturtle.yml in any repository. It runs on GitHub's ubuntu-latest
+# runners unless the CODETURTLE_RUNS_ON repository variable names others (see runs-on below).
 # codeturtle-protocol: 2
 name: codeturtle
 # Dispatched runs carry the caller's request id in their title so a caller can find the run it started.
@@ -42,11 +43,12 @@ jobs:
         startsWith(github.event.comment.body, '/review') &&
         contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
       github.event_name == 'workflow_dispatch'
-    # Any pool runner, the Mac or a Linux host (CI Turtle routes `ci-pool` jobs). A host needs only
-    # python3 and gh: codeturtle installs its pinned model CLIs once per host, and the logins come
-    # with the job (README, "Provider logins"). No size label: a runner must carry every listed
-    # label, and CI Turtle treats an unsized job as small.
-    runs-on: [self-hosted, ci-pool]
+    # GitHub-hosted ubuntu-latest by default. To run elsewhere, set the CODETURTLE_RUNS_ON repository
+    # (or organization) variable instead of editing this file, so it stays in sync: one label
+    # (`macos-latest`, `ci-pool`) or a JSON list (`["self-hosted", "ci-pool"]`). Any Mac or Linux
+    # runner with python3 and gh works: codeturtle installs its pinned model CLIs itself, and the
+    # logins come with the job (README, "Provider logins").
+    runs-on: ${{ startsWith(vars.CODETURTLE_RUNS_ON, '[') && fromJSON(vars.CODETURTLE_RUNS_ON) || vars.CODETURTLE_RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 120
     # One review per PR at a time. A running review is never cancelled: a second request waits for it.
     concurrency:

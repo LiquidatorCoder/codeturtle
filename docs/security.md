@@ -63,7 +63,7 @@ A fast review with security candidates also downloads the snapshot for the verif
 
 ## Security model of codeturtle itself
 
-A self-hosted runner executes on your machine with your AI logins, so:
+A review runs with your AI logins, on GitHub's runners or on your own machines, so:
 
 - **Private repos with trusted authors only.** Fork PRs are refused by the job's `if` and again by
   codeturtle. Never enable this on a public repo, and keep "Run workflows from fork pull requests" off
@@ -71,7 +71,8 @@ A self-hosted runner executes on your machine with your AI logins, so:
 - `/review` comments from users without write access never start a job, so they can't cancel a
   running review through `concurrency`.
 - **The PR is untrusted input.** Prompts mark PR text and code as data. Models run read-only:
-  Codex `--sandbox read-only` (no network), Claude `--restricted` with only `Read,Grep,Glob` (full tier)
+  Codex `--sandbox read-only` (no network; skipped when that sandbox can't start, see
+  [Runners](providers.md#runners)), Claude `--restricted` with only `Read,Grep,Glob` (full tier)
   or no tools, Grok `--permission-mode plan` with web search off.
 - **The PR can't configure the reviewer.** The full-tier snapshot is a tarball of the PR head with
   agent config removed (`.claude/`, `.codex/`, `.grok/`, `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, …).
@@ -90,10 +91,14 @@ A self-hosted runner executes on your machine with your AI logins, so:
   `pull_request` run uses the PR's copy, and anyone with write access can dispatch from another ref.
   A consumer of the result artifact must therefore verify the run's workflow file (see
   [Result artifact](result-and-callers.md#trusting-the-artifact)).
-- Other workflows on the same self-hosted runners (your CI) execute PR code with your login session:
-  the trust boundary for every runner on a host is "people with write access to the repo".
-- Codex and Grok can still read files elsewhere on the host in read-only mode. A malicious PR could try
-  to make one quote a local file into the review, which is visible only on that private PR. This is
-  why trusted authors matter.
-- On every host, during a review, a CI job running as the same user could read that job's login
-  folder.
+- Codex and Grok can still read files elsewhere on the runner in read-only mode. A malicious PR could
+  try to make one quote a local file into the review, which is visible only on that private PR. This
+  is why trusted authors matter.
+- **GitHub-hosted runners** give each review a fresh machine, discarded after the job: nothing else
+  runs beside it, and nothing it leaves behind outlives it. The pinned CLIs it runs come from the
+  repository's Actions cache: checked against their SHA-256 when downloaded, not again when restored.
+  Only this repository's workflows write that cache, so it is as trusted as the people with write
+  access, the same trust boundary as everything else here.
+- **Your own runners**: other workflows on the same machines (your CI) execute PR code with your
+  login session, and during a review a CI job running as the same user could read that job's login
+  folder. The trust boundary for every runner on a host is "people with write access to the repo".
