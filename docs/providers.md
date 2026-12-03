@@ -4,19 +4,21 @@
 
 codeturtle reviews with the AI subscriptions you already pay for: **Codex**, **Grok** and **Claude**
 (one or more accounts). This page covers how it keeps them healthy, how logins reach the runners, and
-what a runner host needs.
+what a runner needs.
 
 ## Provider health
 
 - **Checked before every review.** Each CLI's own status command (`codex login status`,
   `claude auth status`, `grok models`: no model call, no quota) runs in the review's environment.
-  A provider that isn't installed or logged in is tried last, and the progress comment, the review
+  A provider that isn't installed or logged in, or a Codex whose read-only sandbox can't start
+  ([Runners](#runners)), is tried last, and the progress comment, the review
   and `result.json` name it with the fix. A broken backup shows up on the next PR, not on the day
   the main reviewer runs out.
 - **Usage limits are remembered.** The reset time in a limit message ("try again at 7:39 PM",
   "try again in 20 seconds") is saved in `~/.codeturtle/limits.json`, and until then later reviews
   try that provider last instead of hitting the limit again (30 minutes when no time is given,
-  never more than 12 hours). The review footer shows `usage limit: Codex (until 7:39 PM IST)`.
+  never more than 12 hours). On GitHub-hosted runners the file is kept in the repository's Actions
+  cache between reviews. The review footer shows `usage limit: Codex (until 7:39 PM IST)`.
 - **Short limits are waited out.** When every provider is out and one resets within
   `limit_wait_minutes` (default 30), the review waits for it instead of failing. Otherwise the
   failure comment and `result.json` (`retry_at`) say when to try again.
@@ -29,7 +31,7 @@ what a runner host needs.
 
 ## Provider logins
 
-A review can land on any pool host, so codeturtle never uses a host's own `codex login`, `grok login`
+A review can land on any runner, so codeturtle never uses a host's own `codex login`, `grok login`
 or saved Claude token: the shared logins below are its only logins. You sign in once; every runner and
 every repository then works.
 
@@ -120,15 +122,37 @@ signs in to that account in its own folder.
 - More accounts work the same way (account 3 → `claude-3`). To place an account elsewhere in the
   order, or give it its own model, name it in `providers` and `models`.
 
-## Runner hosts: Mac and Linux
+## Runners
 
-The workflow runs on `[self-hosted, ci-pool]`, so a review may be routed to a Mac or to a remote Linux
-host (for example WSL2 Ubuntu, or a VPS). Nothing in codeturtle is macOS-specific; a Linux host (x64
-or arm64) needs, for the runner user, only:
+The workflow runs on GitHub's `ubuntu-latest` unless the `CODETURTLE_RUNS_ON` repository (or
+organization) variable names other runners: one label (`macos-latest`, `ci-pool`) or a JSON list
+(`["self-hosted", "ci-pool"]`). Nothing in codeturtle is tied to one kind of runner. The logins come
+with the job and the model CLIs are downloaded, pinned, on first use, so no runner needs a sign-in or
+a model CLI.
 
-- `python3` 3.10+, `gh` 2.48+ and `bubblewrap` (Codex's `--sandbox read-only` uses it on Linux).
+**GitHub-hosted** (`ubuntu-latest`, `ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-latest`, …). Nothing
+to set up. A fresh machine starts every job, so the action keeps the pinned CLIs (downloaded once per
+pinned version) and `limits.json` in the repository's Actions cache. Reviews use your Actions minutes
+like any other job.
 
-No model CLI and no sign-in: the pinned CLIs are downloaded on the host's first review and the logins
-come with the job. Each host has its own review slots and `limits.json`, so `CODETURTLE_MAX_PARALLEL`
-and remembered usage limits are per host. The [security model](security.md#security-model-of-codeturtle-itself)
-applies to every host.
+**Your own** (a Mac, WSL2 Ubuntu, a VPS). The runner user needs `python3` 3.10+ and `gh` 2.48+. Each
+host keeps its CLIs, review slots and `limits.json` in `~/.codeturtle`, so `CODETURTLE_MAX_PARALLEL`
+and remembered usage limits are per host.
+
+**Codex's sandbox on Linux.** Codex runs every command it makes in a read-only sandbox: Seatbelt on
+macOS, bubblewrap on Linux. codeturtle installs the bubblewrap build OpenAI publishes with Codex next
+to the pinned CLI (a `bwrap` on PATH is used instead when there is one). bubblewrap needs unprivileged
+user namespaces, which Ubuntu 24.04 and later restrict with AppArmor. Before Codex reviews, the health
+check starts its sandbox once:
+
+- On a GitHub-hosted runner that fails because of the restriction, codeturtle lifts it for that job's
+  machine (`sysctl kernel.apparmor_restrict_unprivileged_userns=0`; the machine is discarded after the
+  job).
+- On your own runner it changes nothing: Codex is skipped (the next provider reviews) and the PR says
+  how to fix it. Allow user namespaces for bubblewrap with an AppArmor profile, or set
+  `kernel.apparmor_restrict_unprivileged_userns=0` in `/etc/sysctl.d/`.
+
+Without its sandbox Codex would still answer, but every file it tried to read would fail, so it is
+never used that way.
+
+The [security model](security.md#security-model-of-codeturtle-itself) applies to every runner.

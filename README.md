@@ -6,12 +6,12 @@
 
 **Senior-engineer PR reviews from the AI subscriptions you already pay for.**
 
-Codex, Grok and Claude review every pull request on your own runners: verified findings,
+Codex, Grok and Claude review every pull request in your GitHub Actions: verified findings,
 follow-ups that track what you fixed, and a security pass on every PR. No per-seat SaaS, no API bill.
 
 [![Release](https://img.shields.io/github/v/release/LiquidatorCoder/codeturtle?label=release&color=2ea44f)](https://github.com/LiquidatorCoder/codeturtle/releases)
 [![CI](https://github.com/LiquidatorCoder/codeturtle/actions/workflows/ci.yml/badge.svg)](https://github.com/LiquidatorCoder/codeturtle/actions/workflows/ci.yml)
-![Runs on](https://img.shields.io/badge/runs%20on-self--hosted%20Mac%20%7C%20Linux-24292f)
+![Runs on](https://img.shields.io/badge/runs%20on-GitHub--hosted%20%7C%20self--hosted-24292f)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 
 [Getting started](docs/getting-started.md) · [How it works](docs/how-it-works.md) ·
@@ -40,8 +40,9 @@ low-confidence nits. codeturtle is the opposite:
   fixed, still open and new, and resolves the threads you fixed.
 - **🛡️ Security on every PR.** A dedicated security pass with rules adapted from Cloudflare's
   security-audit skill, and an independent verifier, on every tier.
-- **🏠 Runs on your machines.** Self-hosted Mac or Linux runners. Read-only models, no GitHub token
-  ever reaches a model, and the PR can't configure its own reviewer.
+- **🏠 Runs on any runner.** GitHub's own runners with nothing to set up, or your Mac and Linux
+  machines. Read-only models, no GitHub token ever reaches a model, and the PR can't configure its
+  own reviewer.
 - **🤝 Never in the way.** Comment-only: it posts one PR review and never blocks a merge.
 
 ## What you get on every PR
@@ -109,15 +110,15 @@ Full walkthrough with diagrams: **[How a review works](docs/how-it-works.md)**.
 ## Quick start
 
 ```bash
-# 1. Let your self-hosted runners (label: ci-pool) take jobs for the repo
-macci add owner/repo
-
-# 2. Sign in to Codex, Grok and Claude once; every runner and repo gets short-lived tokens
+# 1. Sign in to Codex, Grok and Claude once; every runner and repo gets short-lived tokens
 python3 -m codeturtle credentials seed
 
-# 3. Add the workflow to the repo
+# 2. Add the workflow to the repo (it runs on GitHub's ubuntu-latest runners)
 curl -fsSL https://raw.githubusercontent.com/LiquidatorCoder/codeturtle/main/examples/codeturtle.yml \
   -o .github/workflows/codeturtle.yml
+
+# Optional: run it on your own runners instead (one label, or a JSON list of labels)
+gh variable set CODETURTLE_RUNS_ON --body '["self-hosted", "ci-pool"]' -R owner/repo
 ```
 
 Merge the workflow, open a PR, and the review arrives in a few minutes. Step-by-step guide:
@@ -146,7 +147,7 @@ Merge the workflow, open a PR, and the review arrives in a few minutes. Step-by-
 | **Sign in once** | One workflow refreshes your logins and hands every repo access tokens only. [More](docs/providers.md#provider-logins) |
 | **Pinned CLIs** | Downloads SHA-256-pinned Codex, Grok and Claude CLIs per host; nothing to install. [More](docs/providers.md#provider-logins) |
 | **Second Claude account** | Falls back to another Claude subscription when the first hits its limit. [More](docs/providers.md#a-second-claude-account) |
-| **Mac and Linux runners** | Any `ci-pool` host: a Mac, WSL2 Ubuntu or a VPS. [More](docs/providers.md#runner-hosts-mac-and-linux) |
+| **Any runner** | GitHub-hosted by default; your own Mac or Linux runners (a Mac, WSL2 Ubuntu, a VPS) with one variable. [More](docs/providers.md#runners) |
 | **Fleet auto-update** | Releases are a version bump; every repo's workflow is kept current for you. [More](docs/fleet-and-releases.md) |
 | **Built for automation** | `result.json` artifact, minimum tier and request ids for callers. [More](docs/result-and-callers.md) |
 | **Usefulness stats** | `codeturtle stats` measures how often findings get fixed, by severity, tier and version. [More](docs/how-it-works.md#measuring-how-useful-it-is) |

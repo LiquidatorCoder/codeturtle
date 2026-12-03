@@ -87,7 +87,15 @@ For use in your own workflow (`uses: LiquidatorCoder/codeturtle@v1`). See [`acti
 | `fresh` | `false` | Review the whole PR instead of following up on the last review |
 | `credentials` | — | The `CODETURTLE_CREDENTIALS` secret (see [Provider logins](providers.md#provider-logins)) |
 
+## Runner
+
+| Repository variable | Default | What it does |
+|---|---|---|
+| `CODETURTLE_RUNS_ON` | `ubuntu-latest` | Where reviews run: one label (`macos-latest`, `ci-pool`) or a JSON list (`["self-hosted", "ci-pool"]`). Set it instead of editing `runs-on`, so the workflow stays [in sync](fleet-and-releases.md). See [Runners](providers.md#runners) |
+
 ## Runner environment
+
+On your own runners, these environment variables tune a host (a GitHub-hosted runner needs none).
 
 | Variable | Default | What it does |
 |---|---|---|
