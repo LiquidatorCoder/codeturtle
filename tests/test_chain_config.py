@@ -33,9 +33,9 @@ def answer(call, provider):
 
 class NameTests(unittest.TestCase):
     def test_known_names(self):
-        for name in ("codex", "grok", "claude", "claude-2", "claude-10", "claude*"):
+        for name in ("codex", "grok", "claude", "claude-2", "claude-10", "claude*", "codex-2", "grok*"):
             self.assertTrue(known(name), name)
-        for name in ("gemini", "claude-1", "claude-2*", "codex-2", "", "Claude", "claude**"):
+        for name in ("gemini", "claude-1", "claude-2*", "gemini-2", "", "Claude", "claude**"):
             self.assertFalse(known(name), name)
 
     def test_check_names(self):
@@ -50,11 +50,11 @@ class NameTests(unittest.TestCase):
         self.assertEqual(parse_request("grok"), (["grok"], False))
         self.assertEqual(parse_request("Claude,codex,claude"), (["claude", "codex"], False))
         self.assertEqual(parse_request("only:grok"), (["grok"], True))
-        for bad in ("only:", "grok,", "gemini", "only:grok,nope"):
+        for bad in ("only:", "grok,", "gemini", "only:grok,nope", "codex-1"):
             self.assertIsNone(parse_request(bad), bad)
 
     def test_prefer_puts_the_request_first(self):
-        self.assertEqual(prefer(["codex", "grok", "claude*"], ["grok"]), ["grok", "codex", "claude*"])
+        self.assertEqual(prefer(["codex*", "grok*", "claude*"], ["grok"]), ["grok", "codex*", "grok*", "claude*"])
         self.assertEqual(prefer(["codex"], ["claude", "grok"]), ["claude", "grok", "codex"])
 
     def test_steps(self):

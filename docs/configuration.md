@@ -18,7 +18,7 @@ default list (they are not appended).
 
 ```json
 {
-  "providers": ["codex", "grok", "claude*"],
+  "providers": ["codex*", "grok*", "claude*"],
   "tiers": {
     "full_paths": ["**/auth/**", "lib/payments/**", "**/migrations/**", ".github/workflows/**"],
     "full_if_lines_over": 600,
@@ -32,7 +32,7 @@ default list (they are not appended).
 | Key | Default |
 |---|---|
 | `authors` | `[]` (everyone; otherwise only these GitHub logins' PRs get the automatic review of a customized workflow with a `pull_request` trigger — `/review` and dispatched runs still review any PR) |
-| `providers` | `["codex", "grok", "claude*"]` (see [Provider order](#provider-order)) |
+| `providers` | `["codex*", "grok*", "claude*"]` (see [Provider order](#provider-order)) |
 | `step_providers` | `{}` (providers a step tries first, e.g. `{"triage": ["grok"]}`) |
 | `models` | `codex: gpt-6-sol`, `grok: grok-4.7`, `claude: claude-opus-5-5` |
 | `effort` | triage `low`, fast `low`, normal `medium`, full `high`, merge `low`, verify `medium` |
@@ -66,11 +66,12 @@ first:
 | `["claude", "grok"]` | Claude, then Grok |
 | `["claude", "claude-2", "codex"]` | two Claude accounts, then Codex |
 | `["claude*", "grok"]` | every Claude account in the logins, then Grok |
+| `["codex", "codex-2", "claude"]` | two Codex accounts, then Claude |
 | `["grok"]` | Grok only |
 
 `claude` is the first Claude account only; `claude-2`, `claude-3`, … are the
-[further accounts](providers.md#a-second-claude-account), and `claude*` is all of them in number
-order. An unknown name fails the review and says which one.
+[further accounts](providers.md#more-accounts), and `claude*` is all of them in number order. Codex
+and Grok work the same way (`codex-2`, `grok*`). An unknown name fails the review and says which one.
 
 **Where the chain comes from**, first match wins:
 
@@ -79,7 +80,7 @@ order. An unknown name fails the review and says which one.
 3. The `CODETURTLE_PROVIDERS` repository or organization variable, comma-separated
    (`claude*,grok`). The template passes it to the action, so one variable sets the order for every
    repository that doesn't set its own.
-4. The default, `codex, grok, claude*`.
+4. The default, `codex*, grok*, claude*`.
 
 **Per step.** `step_providers` gives a step its own providers to try first, before the chain, for
 example a cheap model for triage and merging:

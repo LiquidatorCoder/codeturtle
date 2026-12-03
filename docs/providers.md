@@ -103,25 +103,35 @@ Signing in again later (a revoked login, a new account) is the same command with
 python3 -m codeturtle credentials refresh --check   # how long each shared login has left
 ```
 
-## A second Claude account
+## More accounts
 
-To fall back to another Claude subscription when the first one hits its usage limit, give
-`credentials seed` that account's `claude setup-token` token as account 2 (`claude-2`). To create
-the token without touching your main login, `CLAUDE_CONFIG_DIR=<folder> claude setup-token`
-signs in to that account in its own folder.
+Any provider can have more than one account, so a review moves on to the next subscription when one
+hits its usage limit. Account 2 of Claude is `claude-2`, of Codex `codex-2`, of Grok `grok-2`, and so
+on.
 
-- With the default order (`codex, grok, claude*`), every review then uses `claude-2` (shown as
-  "Claude 2") right after `claude`, with Claude's model. In your own `providers` list, `claude*` means
-  every account and a plain `claude` only the first ([Provider order](configuration.md#provider-order)).
-- It runs only with its own token, never with the first account's login. Without one nothing changes.
-  (Token files in `~/.codeturtle` are only something `credentials seed` can offer to share; reviews
-  never read them.)
+- **Claude.** Give `credentials seed` that account's `claude setup-token` token as account 2. To create
+  the token without touching your main login, `CLAUDE_CONFIG_DIR=<folder> claude setup-token` signs in
+  to that account in its own folder. All Claude tokens share the `CODETURTLE_CLAUDE_TOKENS` secret.
+- **Codex and Grok.** `python3 -m codeturtle credentials seed --only codex-2` (or `grok-2`) signs in to
+  that account in a throwaway folder and saves it as its own secret, `CODETURTLE_CODEX_LOGIN_2`
+  (`CODETURTLE_GROK_LOGIN_2`). Their refresh tokens rotate, so each account is refreshed on its own by
+  the `credentials` workflow, which passes accounts 2 to 5 of each. `credentials refresh --force codex-2`
+  refreshes one account; `--force codex` every Codex account.
+
+How reviews use them:
+
+- With the default order (`codex*, grok*, claude*`), every review uses each provider's further
+  accounts right after its first, with the same model. In your own `providers` list, `codex*` means
+  every Codex account and a plain `codex` only the first ([Provider order](configuration.md#provider-order)).
+- Each account runs only with its own login, never with another account's. Without one nothing
+  changes. (Token files in `~/.codeturtle` are only something `credentials seed` can offer to share;
+  reviews never read them.)
 - Each account keeps its own remembered usage limit in `limits.json`, so the first account is tried
   again once its limit resets.
-- Verification treats both accounts as one provider: a finding written by Claude is re-checked by
-  another provider first.
-- More accounts work the same way (account 3 → `claude-3`). To place an account elsewhere in the
-  order, or give it its own model, name it in `providers` and `models` (`["claude", "codex", "claude-2"]`).
+- Verification treats every account of a provider as one provider: a finding written by Claude is
+  re-checked by another provider first.
+- To place an account elsewhere in the order, or give it its own model, name it in `providers` and
+  `models` (`["claude", "codex", "claude-2"]`, `"models": {"codex-2": "gpt-6-sol"}`).
 
 ## Runners
 

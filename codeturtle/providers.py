@@ -69,8 +69,8 @@ ENV_KEEP = {
 LOGIN_VARS = {"codex": {"CODEX_HOME"}, "grok": {"GROK_HOME"},
               "claude": {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"}}
 LABELS = {"codex": "Codex", "grok": "Grok", "claude": "Claude"}
-# A further Claude account: "claude-2", "claude-3", ... ("claude" is the first one).
-ACCOUNT_RE = re.compile(r"claude-([2-9]|[1-9]\d+)")
+# A further account of a provider: "claude-2", "codex-3", ... ("claude" is the first one).
+ACCOUNT_RE = credentials.ACCOUNT_RE
 # Claude tokens saved on a machine, which `credentials seed` can share (reviews never read them).
 TOKEN_FILE_RE = re.compile(r"claude-oauth-token-([2-9]|[1-9]\d+)")
 
@@ -102,17 +102,17 @@ def pause(seconds: float) -> None:
 
 
 def kind(name: str) -> str:
-    """The CLI a provider runs: "claude" for every Claude account, else the name itself."""
-    return "claude" if ACCOUNT_RE.fullmatch(name) else name
+    """The CLI a provider runs: "claude" for every Claude account, "codex" for every Codex one, ..."""
+    return credentials.account_kind(name)
 
 
 def label(name: str) -> str:
     m = ACCOUNT_RE.fullmatch(name)
-    return f"Claude {m.group(1)}" if m else LABELS.get(name, name)
+    return f"{LABELS[m.group(1)]} {m.group(2)}" if m else LABELS.get(name, name)
 
 
 def model_for(models: dict, name: str) -> str:
-    """A provider's model: its own entry, else its CLI's (a second Claude account uses Claude's)."""
+    """A provider's model: its own entry, else its CLI's (a second account uses the first one's)."""
     return models.get(name) or models.get(kind(name), "")
 
 
@@ -183,7 +183,7 @@ def claude_token_file(name: str = "claude") -> Path:
     """Where `credentials seed` looks for a Claude account's saved token: `claude-oauth-token`,
     `claude-oauth-token-2`, ..."""
     m = ACCOUNT_RE.fullmatch(name)
-    return state_dir() / ("claude-oauth-token" + (f"-{m.group(1)}" if m else ""))
+    return state_dir() / ("claude-oauth-token" + (f"-{m.group(2)}" if m else ""))
 
 
 def account_token(name: str) -> str:
@@ -193,20 +193,25 @@ def account_token(name: str) -> str:
 
 def claude_accounts() -> list[str]:
     """The further Claude accounts: `claude-N` for each one in the job's logins."""
-    return credentials.active().claude_accounts()
+    return credentials.active().accounts("claude")
+
+
+def accounts(cli: str) -> list[str]:
+    """The further accounts of a provider in the job's logins (`codex-2`, ...), in number order."""
+    return credentials.active().accounts(cli)
 
 
 def expand(names: list[str]) -> list[str]:
     """The providers a chain names, each account once. `claude*` stands for `claude` plus every
     further Claude account in the job's logins (`claude-2`, ...) that the list doesn't name
-    elsewhere, so a review moves on to the next account when the first one hits its usage limit.
-    A plain `claude` is that one account only."""
+    elsewhere, so a review moves on to the next account when the first one hits its usage limit;
+    `codex*` and `grok*` likewise. A plain `claude` is that one account only."""
     named = {n for n in names if not n.endswith("*")}
     out: list[str] = []
     for name in names:
         if name.endswith("*"):
             base = name[:-1]
-            extra = claude_accounts() if base == "claude" else []
+            extra = accounts(base)
             out += [base] + [a for a in extra if a not in named]
         else:
             out.append(name)
@@ -231,7 +236,8 @@ def check_names(names, where: str) -> list[str]:
     bad = [n for n in clean if not known(n)]
     if bad:
         raise ProviderError(f"{where} names unknown provider(s) {', '.join(map(repr, bad))}; "
-                            f"known: {', '.join(RUNNERS)}, claude-2 (claude-3, ...), and claude* for every Claude account")
+                            f"known: {', '.join(RUNNERS)}, further accounts such as claude-2 or codex-2, "
+                            "and claude* (codex*, grok*) for every account of one")
     return clean
 
 
@@ -377,8 +383,9 @@ def require_sandbox(codex: str) -> None:
         raise NoSandbox(f"Codex: its read-only sandbox can't start on this runner ({why})")
 
 
-def run_codex(call: Call, model: str) -> dict | None:
-    require_login("codex")
+def run_codex(call: Call, model: str, name: str = "codex") -> dict | None:
+    """One Codex call; `name` picks the account ("codex", "codex-2", ...)."""
+    require_login(name)
     codex = find_bin("codex")
     require_sandbox(codex)
     with tempfile.TemporaryDirectory(prefix="codeturtle-codex-") as tmp:
@@ -390,7 +397,7 @@ def run_codex(call: Call, model: str) -> dict | None:
             "--output-schema", str(SCHEMA_DIR / f"{call.schema}.schema.json"),
             "-o", str(last), "--json", "-",
         ]
-        code, out, err = run_process(cmd, call.prompt, call.cwd, call.timeout_s, provider="codex")
+        code, out, err = run_process(cmd, call.prompt, call.cwd, call.timeout_s, provider=name)
         errors = []
         for line in out.splitlines():
             event = parse_json(line) or {}
@@ -400,30 +407,31 @@ def run_codex(call: Call, model: str) -> dict | None:
                 errors.append(str((event.get("error") or {}).get("message", "")))
         data = parse_json(last.read_text()) if last.is_file() else None
         if data is None:
-            check_limit("codex", *errors, tail(err, 4000))
+            check_limit(name, *errors, tail(err, 4000))
             if code != 0 or errors:
-                classify("codex", *errors, tail(err, 4000))
+                classify(name, *errors, tail(err, 4000))
                 raise ProviderError(f"codex exited {code}: {'; '.join(errors) or tail(err)}")
         return data
 
 
-def run_grok(call: Call, model: str) -> dict | None:
-    require_login("grok")
+def run_grok(call: Call, model: str, name: str = "grok") -> dict | None:
+    """One Grok call; `name` picks the account ("grok", "grok-2", ...)."""
+    require_login(name)
     schema = (SCHEMA_DIR / f"{call.schema}.schema.json").read_text()
     cmd = [
         find_bin("grok"), "-p", "-", "-m", model, "--reasoning-effort", call.effort,
         "--cwd", call.cwd, "--permission-mode", "plan", "--disable-web-search",
         "--json-schema", schema,
     ]
-    code, out, err = run_process(cmd, call.prompt, call.cwd, call.timeout_s, provider="grok")
+    code, out, err = run_process(cmd, call.prompt, call.cwd, call.timeout_s, provider=name)
     payload = parse_json(out) or {}
     data = payload.get("structuredOutput")
     if not isinstance(data, dict):
         data = parse_json(str(payload.get("text", "")))
     if data is None:
-        check_limit("grok", tail(out, 4000), tail(err, 4000))
+        check_limit(name, tail(out, 4000), tail(err, 4000))
         if code != 0:
-            classify("grok", tail(out, 4000), tail(err, 4000))
+            classify(name, tail(out, 4000), tail(err, 4000))
             raise ProviderError(f"grok exited {code}: {tail(err) or tail(out)}")
     return data
 
@@ -476,13 +484,11 @@ def step_of(call_kind: str) -> str:
 
 
 def runner_for(name: str):
-    """The function that runs `name`, or None. A further Claude account runs Claude's runner."""
+    """The function that runs `name`, or None. A further account runs its provider's runner."""
     if name in RUNNERS:
         return RUNNERS[name]
     base = RUNNERS.get(kind(name))
-    if base is run_claude:
-        return functools.partial(run_claude, name=name)
-    return base
+    return functools.partial(base, name=name) if base else None
 
 
 def valid(schema: str, data: dict | None) -> bool:

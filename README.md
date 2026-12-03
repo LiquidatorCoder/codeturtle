@@ -139,7 +139,7 @@ Merge the workflow, open a PR, and the review arrives in a few minutes. Step-by-
 
 | | |
 |---|---|
-| **Fallback chain** | Codex → Grok → Claude → Claude 2. Switches on usage limits, missing logins or repeated temporary errors. [More](docs/how-it-works.md#the-fallback-chain) |
+| **Fallback chain** | Codex → Grok → Claude by default, in any order you choose, per repo, step or review. Switches on usage limits, missing logins or repeated temporary errors. [More](docs/configuration.md#provider-order) |
 | **Three tiers** | `fast`, `normal`, `full`, chosen by rules + triage, or forced by a label, comment or input. [More](docs/how-it-works.md#choosing-the-tier) |
 | **Verified findings** | Blockers and majors re-checked by a different provider; unconfirmed ones dropped or downgraded. [More](docs/how-it-works.md#verification) |
 | **Follow-up reviews** | Only the new commits; fixed / still open / new; resolves fixed threads. [More](docs/how-it-works.md#follow-up-reviews) |
@@ -147,7 +147,7 @@ Merge the workflow, open a PR, and the review arrives in a few minutes. Step-by-
 | **Provider health** | Every review checks each CLI first and names a broken backup before you need it. [More](docs/providers.md#provider-health) |
 | **Sign in once** | One workflow refreshes your logins and hands every repo access tokens only. [More](docs/providers.md#provider-logins) |
 | **Pinned CLIs** | Downloads SHA-256-pinned Codex, Grok and Claude CLIs per host; nothing to install. [More](docs/providers.md#provider-logins) |
-| **Second Claude account** | Falls back to another Claude subscription when the first hits its limit. [More](docs/providers.md#a-second-claude-account) |
+| **More accounts** | Falls back to another Claude, Codex or Grok subscription when one hits its limit. [More](docs/providers.md#more-accounts) |
 | **Any runner** | GitHub-hosted by default; your own Mac or Linux runners (a Mac, WSL2 Ubuntu, a VPS) with one variable. [More](docs/providers.md#runners) |
 | **Fleet auto-update** | Releases are a version bump; every repo's workflow is kept current for you. [More](docs/fleet-and-releases.md) |
 | **Built for automation** | `result.json` artifact, minimum tier and request ids for callers. [More](docs/result-and-callers.md) |
@@ -174,7 +174,7 @@ Read the full **[security model](docs/security.md)** before enabling it.
 | [Getting started](docs/getting-started.md) | Runners, one-time sign-in, adding the workflow |
 | [How a review works](docs/how-it-works.md) | Triggers, tiers, fallback chain, verification, follow-ups, stats |
 | [Configuration](docs/configuration.md) | `.github/codeturtle.json`, action inputs, runner environment, CLI |
-| [Providers and logins](docs/providers.md) | Health checks, usage limits, [Provider logins](docs/providers.md#provider-logins) (sign in once), second Claude account, Linux hosts |
+| [Providers and logins](docs/providers.md) | Health checks, usage limits, [Provider logins](docs/providers.md#provider-logins) (sign in once), more accounts, Linux hosts |
 | [Security](docs/security.md) | The security review, and the security model of codeturtle itself |
 | [Fleet and releases](docs/fleet-and-releases.md) | Keeping every repo current: the `v1` tag, automatic releases, the fleet workflow sync |
 | [Result artifact and callers](docs/result-and-callers.md) | `result.json`, trusting it, minimum tier and request ids |
