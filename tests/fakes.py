@@ -57,7 +57,7 @@ class FakeRun:
         (root / "api" / "search.py").write_text("x = 1\n")
         return root
 
-    def run(self, files, answer, request=None, providers_ok=("codex", "grok", "claude"), gh=None):
+    def run(self, files, answer, request=None, providers_ok=("codex", "grok", "claude"), gh=None, **reviewer):
         """`answer(call, provider)` returns the model's JSON or raises. Returns (exit code, posted
         review payload or None, result.json)."""
         def runner(name):
@@ -86,7 +86,7 @@ class FakeRun:
                         m[name].return_value = value
             m["download_snapshot"].side_effect = self.snapshot
             self.mocks = m
-            code = Reviewer(request or Request("o/r", 1, "dispatch")).run()
+            code = Reviewer(request or Request("o/r", 1, "dispatch"), **reviewer).run()
             payload = m["post_review"].call_args.args[2] if m["post_review"].called else None
         return code, payload, json.loads((self.home / "result.json").read_text())
 

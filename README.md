@@ -131,6 +131,7 @@ Merge the workflow, open a PR, and the review arrives in a few minutes. Step-by-
 | `/review` | Follow-up review of the commits since the last review |
 | `/review full` | Follow-up at a chosen tier (`fast`, `normal`, `full`) |
 | `/review fresh` | Reviews the whole PR again |
+| `/review grok` | Grok goes first for this review (`only:grok` for nothing else). [More](docs/configuration.md#provider-order) |
 | label `codeturtle:skip` | Skips an automatic review (only a customized workflow with a `pull_request` trigger has one) |
 | label `review:full` | Forces a tier |
 

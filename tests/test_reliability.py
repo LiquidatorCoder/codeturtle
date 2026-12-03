@@ -344,18 +344,21 @@ class HealthTests(TempHome):
 class ClaudeAccountTests(TempHome):
     """A second Claude account (`claude-2`) takes over when the first one hits its usage limit."""
 
-    def test_accounts_are_added_after_claude_only_when_the_logins_have_them(self):
-        names = ["codex", "grok", "claude"]
-        self.assertEqual(providers.expand(names), names)
+    def test_claude_star_adds_the_accounts_the_logins_have(self):
+        names = ["codex", "grok", "claude*"]
+        self.assertEqual(providers.expand(names), ["codex", "grok", "claude"])
         self.logins(**{"claude-2": "tok-2", "claude-10": "tok-10"})
         self.assertEqual(providers.expand(names), ["codex", "grok", "claude", "claude-2", "claude-10"])
-        self.assertEqual(providers.expand(["claude", "codex"]), ["claude", "claude-2", "claude-10", "codex"])
-        self.assertEqual(providers.expand(["claude-2", "claude"]), ["claude-2", "claude", "claude-10"])
+        self.assertEqual(providers.expand(["claude*", "codex"]), ["claude", "claude-2", "claude-10", "codex"])
+        self.assertEqual(providers.expand(["claude-2", "claude*"]), ["claude-2", "claude", "claude-10"])
         self.assertEqual(providers.expand(["codex", "grok"]), ["codex", "grok"])  # Claude left out on purpose
+        # A plain `claude` is one account: "one Claude and one Grok" means exactly that.
+        self.assertEqual(providers.expand(["claude", "grok"]), ["claude", "grok"])
+        self.assertEqual(providers.expand(["claude", "claude-2", "codex"]), ["claude", "claude-2", "codex"])
 
     def test_host_token_files_are_never_used(self):
         (self.home / "claude-oauth-token-2").write_text("host-2")
-        self.assertEqual(providers.expand(["claude"]), ["claude"])
+        self.assertEqual(providers.expand(["claude*"]), ["claude"])
         self.assertEqual(providers.account_token("claude-2"), "")
 
     def test_names_and_models(self):

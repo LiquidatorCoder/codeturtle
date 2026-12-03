@@ -18,7 +18,9 @@ from .config import CONFIG_PATH, DEFAULTS, matches_any, merge
 from .diff import FileChange, chunk_files, render_diff
 from .events import Request
 from .progress import Progress
-from .providers import AllLimited, Call, Chain, ProviderError, Unavailable, expand, kill_all, kind, label
+from .providers import (
+    STEPS, AllLimited, Call, Chain, ProviderError, Unavailable, check_names, expand, kill_all, kind, label, prefer,
+)
 from .result import ResultWriter, finding_id, iso, with_ids
 from .tiers import TierDecision, combine, floor_tier, is_production, is_sensitive, label_override, raise_floor
 
@@ -120,10 +122,12 @@ class Outcome:
 
 
 class Reviewer:
-    def __init__(self, req: Request, providers: list[str] | None = None, dry_run: bool = False):
+    def __init__(self, req: Request, providers: list[str] | None = None, dry_run: bool = False,
+                 default_providers: list[str] | None = None):
         self.req = req
         self.dry_run = dry_run
-        self.providers_override = providers
+        self.providers_override = providers  # the action's `providers` input or --providers: the whole chain
+        self.default_providers = default_providers  # CODETURTLE_PROVIDERS: when the repo config names none
         self.cfg = DEFAULTS
         self.chain: Chain | None = None
         self.progress = Progress(req.repo, req.number, enabled=not dry_run, log=log)
@@ -158,18 +162,21 @@ class Reviewer:
 
         base_sha = pr["base"]["sha"]
         raw_cfg = github.file_at_ref(req.repo, CONFIG_PATH, base_sha)
+        repo_cfg = {}
         if raw_cfg:
             try:
-                self.cfg = merge(DEFAULTS, json.loads(raw_cfg))
+                repo_cfg = json.loads(raw_cfg)
+                self.cfg = merge(DEFAULTS, repo_cfg)
             except json.JSONDecodeError as e:
                 raise ProviderError(f"{CONFIG_PATH} on the base branch is not valid JSON: {e}")
         author = (pr.get("user") or {}).get("login") or ""
         if req.trigger == "pull_request" and not author_allowed(author, self.cfg.get("authors")):
             return f"PR author {author or 'unknown'} is not in the config's authors list (comment /review to review it anyway)"
-        providers = expand(self.providers_override or self.cfg["providers"])
-        self.check_providers(providers)
+        providers, steps = self.plan_chain(repo_cfg if isinstance(repo_cfg, dict) else {})
+        everyone = list(dict.fromkeys([*providers, *(n for names in steps.values() for n in names)]))
+        self.check_providers(everyone)
         self.chain = Chain(
-            providers, self.cfg["models"], log=log,
+            providers, self.cfg["models"], log=log, steps=steps,
             on_attempt=self.progress.begin,
             on_limit=self.on_limit,
             on_down=lambda name, why: self.progress.note(f"{name} {why}, so the next reviewer took over."),
@@ -177,7 +184,7 @@ class Reviewer:
                 f"Every reviewer is out for now, so the review waits until {limits.fmt_time(until)} "
                 "for a usage limit to reset, then carries on."),
             broken={n: h.detail for n, h in self.health.items() if h.broken},
-            remembered={n: t for n, t in limits.active().items() if n in providers},
+            remembered={n: t for n, t in limits.active().items() if n in everyone},
             wait_minutes=float(self.cfg["limit_wait_minutes"]),
             persist=True,
         )
@@ -273,6 +280,35 @@ class Reviewer:
             + (f"; domain checks: {', '.join(self.sec.companions)}" if self.sec.companions else ""))
 
     # ---- providers ---------------------------------------------------------------------------
+
+    def plan_chain(self, repo_cfg: dict) -> tuple[list[str], dict]:
+        """(the chain, step -> providers that step tries first). The chain comes from the action's
+        `providers` input, else the repo config, else CODETURTLE_PROVIDERS, else the default. A
+        review's own request (`/review grok`, the dispatch input) goes ahead of every list, or with
+        `only:` replaces them all."""
+        if self.providers_override:
+            names = check_names(self.providers_override, "the providers input")
+        elif "providers" in repo_cfg:
+            names = check_names(repo_cfg["providers"], f"`providers` in {CONFIG_PATH}")
+        elif self.default_providers:
+            names = check_names(self.default_providers, "the CODETURTLE_PROVIDERS variable")
+        else:
+            names = list(DEFAULTS["providers"])
+        raw_steps = self.cfg.get("step_providers") or {}
+        if not isinstance(raw_steps, dict) or set(raw_steps) - set(STEPS):
+            raise ProviderError(f"`step_providers` in {CONFIG_PATH} may only name the steps {', '.join(STEPS)}")
+        steps = {step: check_names(v, f"`step_providers.{step}` in {CONFIG_PATH}") for step, v in raw_steps.items()}
+        asked = list(self.req.providers)
+        if asked and self.req.only:
+            names, steps = asked, {}
+        elif asked:
+            names = prefer(names, asked)
+            steps = {step: prefer(v, asked) for step, v in steps.items()}
+        if asked:
+            log(f"Providers asked for this review: {', '.join(asked)}" + (" (only these)" if self.req.only else " (first)"))
+        if not names:
+            raise ProviderError(f"`providers` in {CONFIG_PATH} is empty: name at least one provider")
+        return expand(names), {step: expand(v) for step, v in steps.items() if v}
 
     def check_providers(self, providers: list[str]) -> None:
         """Health-check every provider first, so a broken backup shows on this PR now instead of
@@ -628,7 +664,7 @@ class Reviewer:
             used += f" · usage limit: {', '.join(limited)}"
         why = {"setup": "could not authenticate", "missing": "not installed", "sandbox": "no sandbox",
                "transient": "temporary errors"}
-        down = [f"{label(n)} ({why[chain.down[n][0]]})" for n in chain.providers if n in chain.down]
+        down = [f"{label(n)} ({why[chain.down[n][0]]})" for n in chain.all if n in chain.down]
         if down:
             used += f" · unavailable: {', '.join(down)}"
         return used
@@ -743,7 +779,7 @@ class Reviewer:
                 "calls": self.chain.calls,
                 # 1.2: why a provider was not used, and what the health check found.
                 "limits": {n: iso(r) for n, r in limited},
-                "unavailable": {n: self.chain.down[n][0] for n in self.chain.providers if n in self.chain.down},
+                "unavailable": {n: self.chain.down[n][0] for n in self.chain.all if n in self.chain.down},
                 "health": {n: {"status": h.status, "detail": post.redact(h.detail)[:200]} for n, h in self.health.items()},
             }
 

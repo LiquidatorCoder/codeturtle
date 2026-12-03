@@ -110,8 +110,9 @@ To fall back to another Claude subscription when the first one hits its usage li
 the token without touching your main login, `CLAUDE_CONFIG_DIR=<folder> claude setup-token`
 signs in to that account in its own folder.
 
-- Every review then adds `claude-2` (shown as "Claude 2") right after `claude`, with Claude's model,
-  in any repo whose `providers` list has `claude`. No repo config change is needed.
+- With the default order (`codex, grok, claude*`), every review then uses `claude-2` (shown as
+  "Claude 2") right after `claude`, with Claude's model. In your own `providers` list, `claude*` means
+  every account and a plain `claude` only the first ([Provider order](configuration.md#provider-order)).
 - It runs only with its own token, never with the first account's login. Without one nothing changes.
   (Token files in `~/.codeturtle` are only something `credentials seed` can offer to share; reviews
   never read them.)
@@ -120,7 +121,7 @@ signs in to that account in its own folder.
 - Verification treats both accounts as one provider: a finding written by Claude is re-checked by
   another provider first.
 - More accounts work the same way (account 3 → `claude-3`). To place an account elsewhere in the
-  order, or give it its own model, name it in `providers` and `models`.
+  order, or give it its own model, name it in `providers` and `models` (`["claude", "codex", "claude-2"]`).
 
 ## Runners
 

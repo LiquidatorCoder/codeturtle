@@ -85,7 +85,7 @@ class BundleTests(Base):
         (self.tmp / "state").mkdir()
         (self.tmp / "state" / "claude-oauth-token-5").write_text("host-5")
         self.activate()
-        self.assertEqual(providers.expand(["codex", "claude"]), ["codex", "claude", "claude-2"])
+        self.assertEqual(providers.expand(["codex", "claude*"]), ["codex", "claude", "claude-2"])
         self.assertEqual(providers.account_token("claude-5"), "")
 
     def test_secret_leaves_the_environment_and_the_folder_is_removed(self):
@@ -521,7 +521,7 @@ class ActionTests(Base):
         seen = {}
 
         class FakeReviewer:
-            def __init__(self, req, providers_, dry_run):
+            def __init__(self, req, providers_, dry_run, **kw):
                 pass
 
             def run(self):

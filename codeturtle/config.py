@@ -15,8 +15,14 @@ DEFAULTS: dict = {
     # GitHub logins whose PRs get the automatic review (case-insensitive). Empty: everyone's.
     # A `/review` comment or a workflow_dispatch run still reviews any PR.
     "authors": [],
-    # Tried in order; the next one is used only when the previous one hits its usage limit.
-    "providers": ["codex", "grok", "claude"],
+    # Tried in order; the next one is used only when the previous one can't run (usage limit, no
+    # login, ...). `claude*` is every Claude account in the job's logins (`claude`, `claude-2`, ...);
+    # a plain `claude` is the first account only. Without this key the CODETURTLE_PROVIDERS variable
+    # (the action's `default-providers`) applies, then this default.
+    "providers": ["codex", "grok", "claude*"],
+    # Providers a step tries first, before the chain above, e.g. {"triage": ["grok"]}. Steps:
+    # triage, review, security, merge, verify, followup.
+    "step_providers": {},
     "models": {"codex": "gpt-6-sol", "grok": "grok-4.7", "claude": "claude-opus-5-5"},
     # The merge step only de-duplicates, so it runs at low effort.
     "effort": {"triage": "low", "fast": "low", "normal": "medium", "full": "high", "merge": "low", "verify": "medium"},

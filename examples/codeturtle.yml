@@ -28,6 +28,9 @@ on:
       fresh:
         description: review the whole PR instead of following up on the last review (true/false)
         required: false
+      providers:
+        description: providers for this review, tried first (grok, claude,codex), or only:grok for nothing else
+        required: false
 
 permissions:
   contents: read
@@ -59,3 +62,7 @@ jobs:
         with:
           # Set in every codeturtle repository by the codeturtle repo's `credentials` workflow.
           credentials: ${{ secrets.CODETURTLE_CREDENTIALS }}
+          # The provider order for every repository that doesn't set `providers` in
+          # .github/codeturtle.json: set the CODETURTLE_PROVIDERS repository or organization variable
+          # (e.g. `claude*,grok`) instead of editing this file.
+          default-providers: ${{ vars.CODETURTLE_PROVIDERS }}
