@@ -47,10 +47,13 @@ runs:
       working-directory: ${{ github.action_path }}
       run: |
         python3 - >> "$GITHUB_OUTPUT" <<'EOF'
+        import time, uuid
         from codeturtle import state_dir, tools
         print(f"tools={tools.tools_dir()}")
         print(f"tools-key={tools.cache_key()}")
         print(f"limits={state_dir() / 'limits.json'}")
+        # A new key per job (cache entries can't be overwritten); the restore takes the newest.
+        print(f"limits-key=codeturtle-limits-{time.time_ns()}-{uuid.uuid4().hex[:8]}")
         EOF
     - name: Restore the pinned CLIs
       id: tools
@@ -82,7 +85,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.state.outputs.limits }}
-        key: codeturtle-limits-${{ github.run_id }}-${{ github.run_attempt }}
+        key: ${{ steps.state.outputs.limits-key }}
         restore-keys: codeturtle-limits-
     - name: Review pull request
       shell: bash
@@ -111,7 +114,7 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.state.outputs.limits }}
-        key: codeturtle-limits-${{ github.run_id }}-${{ github.run_attempt }}
+        key: ${{ steps.state.outputs.limits-key }}
     # The machine-readable result (schema in codeturtle/result.py). Uploaded even when the review
     # failed, so a caller can tell a failed review from a missing one. Never holds a token.
     - name: Upload review result
