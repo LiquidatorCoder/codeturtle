@@ -51,7 +51,7 @@ class NameTests(unittest.TestCase):
 
     def test_workflow_passes_every_account_secret(self):
         text = (Path(__file__).parent.parent / ".github" / "workflows" / "credentials.yml").read_text()
-        for name in credentials.rotating_accounts():
+        for name in credentials.secret_accounts():
             secret = credentials.source_secret(name)
             self.assertIn(f"{secret}: ${{{{ secrets.{secret} }}}}", text)
 

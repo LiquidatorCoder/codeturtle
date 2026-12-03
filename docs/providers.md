@@ -55,13 +55,14 @@ flowchart LR
   [`credentials`](../.github/workflows/credentials.yml) workflow ever refreshes them, every two hours,
   one run at a time: Codex when its access token (10 days) has less than 7 days left, Grok when its
   token (6 hours) has less than 5 hours left. A rotated login is saved back to its secret at once.
-  Claude's `setup-token` tokens last a year and never rotate.
+  Claude's `setup-token` tokens last a year and never rotate; neither does Antigravity's refresh token
+  ([Antigravity](#antigravity)).
 - **What a review gets.** Each run of that workflow writes `CODETURTLE_CREDENTIALS` to every repository
   that has the codeturtle workflow (found like the [fleet sync](fleet-and-releases.md) finds them, so a
-  new repository is picked up within two hours). It holds **access tokens only**, never a refresh
-  token, so a review can't rotate (and break) anything. The workflow template passes it to the action,
+  new repository is picked up within two hours). For Codex and Grok it holds **access tokens only**,
+  never a refresh token, so a review can't rotate (and break) anything. The workflow template passes it to the action,
   which writes each CLI's login into a private folder for that job and deletes it after.
-- **The CLIs are pinned.** codeturtle downloads its own Codex, Grok and Claude CLIs once per host
+- **The CLIs are pinned.** codeturtle downloads its own Codex, Grok, Claude and Antigravity CLIs once per host
   (checked against SHA-256 pins in [`codeturtle/tools.py`](../codeturtle/tools.py)) into
   `~/.codeturtle/tools`, so every host runs the same versions with nothing installed beforehand.
 - **When something breaks.** A refresh that fails leaves days (Codex) or hours (Grok) before reviews
@@ -132,6 +133,30 @@ How reviews use them:
   re-checked by another provider first.
 - To place an account elsewhere in the order, or give it its own model, name it in `providers` and
   `models` (`["claude", "codex", "claude-2"]`, `"models": {"codex-2": "gpt-6-sol"}`).
+
+## Antigravity
+
+Google's Antigravity CLI (`agy`, which replaced Gemini CLI for Google AI plans) reviews on your Google
+AI subscription. It is opt-in: add it to `providers` (`["antigravity", "claude*"]`, or
+`"antigravity*"` for every account), or ask for it on one review with `/review antigravity`.
+
+- **Sign in once.** `python3 -m codeturtle credentials seed --only antigravity` runs `agy` in a
+  throwaway home with file token storage, so it shows a Google sign-in link, saves the login there
+  (not in this machine's keychain) and stores it as the `CODETURTLE_ANTIGRAVITY_LOGIN` secret.
+  More accounts: `--only antigravity-2` → `CODETURTLE_ANTIGRAVITY_LOGIN_2` (up to 5).
+- **What a review gets.** Google's refresh token for this client never rotates and an access token
+  lasts an hour, so the `credentials` workflow hands the whole login out, like a Claude token, and
+  each review refreshes its own access token inside its private folder. Revoke it in your Google
+  account's third-party access settings to cut it off.
+- **Model.** `models.antigravity` is a slug from `agy models`. Without an effort suffix the step's
+  effort is added: the default `gemini-4-neon` runs as `gemini-4-neon-high` in a full review. A slug
+  with one (`gemini-4-carbon-low`, `claude-opus-5-5-high`) is used as it is.
+- **Read-only.** `agy` has no read-only switch, so each call runs in its sandbox (`--sandbox`) with
+  permission rules: read the review's folder (nothing for a diff-only step), and never its own home,
+  writes, commands, URLs or MCP servers. Headless, a refused tool ends the call without an answer,
+  which counts as unusable output and moves to the next provider after a retry.
+- **Health and limits.** The health check runs `agy usage` (no model call), and the PR shows the quota
+  left. A usage-limit error moves the review on to the next provider like any other.
 
 ## Runners
 

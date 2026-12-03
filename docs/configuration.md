@@ -34,7 +34,7 @@ default list (they are not appended).
 | `authors` | `[]` (everyone; otherwise only these GitHub logins' PRs get the automatic review of a customized workflow with a `pull_request` trigger — `/review` and dispatched runs still review any PR) |
 | `providers` | `["codex*", "grok*", "claude*"]` (see [Provider order](#provider-order)) |
 | `step_providers` | `{}` (providers a step tries first, e.g. `{"triage": ["grok"]}`) |
-| `models` | `codex: gpt-6-sol`, `grok: grok-4.7`, `claude: claude-opus-5-5` |
+| `models` | `codex: gpt-6-sol`, `grok: grok-4.7`, `claude: claude-opus-5-5`, `antigravity: gemini-4-neon` ([effort added](providers.md#antigravity)) |
 | `effort` | triage `low`, fast `low`, normal `medium`, full `high`, merge `low`, verify `medium` |
 | `verify.severities` | `["blocker", "major"]` (re-checked before posting; `[]` posts everything as written) |
 | `verify.different_provider` | `true` (verify on a provider other than the one that wrote the findings) |
@@ -67,6 +67,7 @@ first:
 | `["claude", "claude-2", "codex"]` | two Claude accounts, then Codex |
 | `["claude*", "grok"]` | every Claude account in the logins, then Grok |
 | `["codex", "codex-2", "claude"]` | two Codex accounts, then Claude |
+| `["antigravity", "claude", "claude-2"]` | one [Antigravity](providers.md#antigravity) account, then two Claude accounts |
 | `["grok"]` | Grok only |
 
 `claude` is the first Claude account only; `claude-2`, `claude-3`, … are the
@@ -152,7 +153,7 @@ On your own runners, these environment variables tune a host (a GitHub-hosted ru
 | Variable | Default | What it does |
 |---|---|---|
 | `CODETURTLE_MAX_PARALLEL` | 1 | Reviews at once across all repos on this host |
-| `CODETURTLE_{CODEX,GROK,CLAUDE}_BIN` | — | Point at a specific CLI |
+| `CODETURTLE_{CODEX,GROK,CLAUDE,ANTIGRAVITY}_BIN` | — | Point at a specific CLI |
 | `CODETURTLE_CLIS` | — | `path` uses the CLIs on `PATH` instead of the pinned ones |
 | `CODETURTLE_TOOLS` | `~/.codeturtle/tools` | Where the pinned CLIs live |
 | `CODETURTLE_HOME` | `~/.codeturtle` | Review slots, `limits.json`, the pinned CLIs (and Claude token files `credentials seed` can share) |

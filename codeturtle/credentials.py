@@ -46,7 +46,12 @@ from . import __version__
 
 BUNDLE_ENV = BUNDLE_SECRET = "CODETURTLE_CREDENTIALS"
 SOURCES = {"codex": "CODETURTLE_CODEX_LOGIN", "grok": "CODETURTLE_GROK_LOGIN",
-           "claude": "CODETURTLE_CLAUDE_TOKENS"}
+           "claude": "CODETURTLE_CLAUDE_TOKENS", "antigravity": "CODETURTLE_ANTIGRAVITY_LOGIN"}
+# Where Antigravity's CLI keeps its login, under the HOME it runs with (with file token storage).
+ANTIGRAVITY_TOKEN = Path(".gemini") / "antigravity-cli" / "antigravity-oauth-token"
+# Antigravity reads no config-folder variable: it runs with HOME set to its own folder, keeps its login
+# in a file there instead of the system keyring, and never updates itself.
+ANTIGRAVITY_ENV = {"AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "true", "AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
 ACTION_REPO = "LiquidatorCoder/codeturtle"
 WORKFLOW = "credentials.yml"
 WORKFLOW_REF = "main"  # the workflow refuses to run anywhere else
@@ -55,10 +60,13 @@ WORKFLOW_REF = "main"  # the workflow refuses to run anywhere else
 DISPATCH_SECRET = "CODETURTLE_DISPATCH_TOKEN"
 BUNDLE_VERSION = 1
 # A further account of a provider: "codex-2", "grok-3", "claude-2", ... (the bare name is the first).
-ACCOUNT_RE = re.compile(r"(codex|grok|claude)-([2-9]|[1-9]\d+)")
-# Codex and Grok accounts 2.. each have their own login secret (`CODETURTLE_CODEX_LOGIN_2`), which the
-# `credentials` workflow passes by name, up to this account. Claude's tokens share one secret.
+ACCOUNT_RE = re.compile(r"(codex|grok|claude|antigravity)-([2-9]|[1-9]\d+)")
+# Codex, Grok and Antigravity accounts 2.. each have their own login secret
+# (`CODETURTLE_CODEX_LOGIN_2`), which the `credentials` workflow passes by name, up to this account.
+# Claude's tokens share one secret.
 MAX_ACCOUNT = 5
+# Providers whose accounts each have a login secret of their own.
+SECRET_KINDS = ("codex", "grok", "antigravity")
 
 # Codex's own refresh request (codex-rs/login/src/auth/manager.rs).
 CODEX_TOKEN_URL = "https://auth.openai.com/oauth/token"
@@ -109,7 +117,12 @@ def source_secret(name: str) -> str:
 
 def rotating_accounts() -> list[str]:
     """Every Codex and Grok account the workflow can hold, first accounts first."""
-    return [kind if n == 1 else f"{kind}-{n}" for kind in ("codex", "grok") for n in range(1, MAX_ACCOUNT + 1)]
+    return [n for n in secret_accounts() if account_kind(n) in ("codex", "grok")]
+
+
+def secret_accounts() -> list[str]:
+    """Every account with a login secret of its own (Codex, Grok, Antigravity), first accounts first."""
+    return [kind if n == 1 else f"{kind}-{n}" for kind in SECRET_KINDS for n in range(1, MAX_ACCOUNT + 1)]
 
 
 def now() -> float:
@@ -164,8 +177,22 @@ def expiry(provider: str, login: dict) -> float | None:
 # ---- the bundle a job gets ------------------------------------------------------------------------
 
 
+def antigravity_token(login: dict) -> dict:
+    """Antigravity's saved login (`antigravity-oauth-token`): a Google OAuth token whose refresh token
+    does not rotate, so a job can refresh its own access token (it lasts an hour)."""
+    token = (login or {}).get("token") if isinstance(login, dict) else None
+    if not isinstance(token, dict) or not isinstance(token.get("refresh_token"), str) or not token["refresh_token"]:
+        raise CredentialError("the Antigravity login has no refresh token (sign in again)")
+    return token
+
+
 def _bundle_entry(name: str, login: dict) -> dict:
-    """One Codex or Grok account as a job gets it: the access token, never the refresh token."""
+    """One Codex or Grok account as a job gets it: the access token, never the refresh token. An
+    Antigravity account's Google refresh token never rotates and its access token lasts an hour, so
+    it goes as a whole, like a Claude token."""
+    if account_kind(name) == "antigravity":
+        antigravity_token(login)
+        return {"login": login}
     if account_kind(name) == "codex":
         t = codex_tokens(login)
         return {"id_token": t.get("id_token") or "", "access_token": t["access_token"],
@@ -200,8 +227,14 @@ def parse_bundle(text: str) -> dict:
     if not isinstance(bundle, dict) or bundle.get("version") != BUNDLE_VERSION:
         raise CredentialError(f"{BUNDLE_SECRET} is not a version {BUNDLE_VERSION} credentials bundle")
     claude = bundle.get("claude", {})
-    for name in [k for k in bundle if k in ("codex", "grok") or (ACCOUNT_RE.fullmatch(k) and account_kind(k) != "claude")]:
+    for name in [k for k in bundle if k in SECRET_KINDS or (ACCOUNT_RE.fullmatch(k) and account_kind(k) != "claude")]:
         entry = bundle[name]
+        if account_kind(name) == "antigravity":
+            try:
+                antigravity_token(entry.get("login") if isinstance(entry, dict) else None)
+            except CredentialError:
+                raise CredentialError(f"{BUNDLE_SECRET}: the {name} entry has no refresh token") from None
+            continue
         if account_kind(name) == "codex" and not (isinstance(entry, dict) and isinstance(entry.get("access_token"), str)
                                                   and entry["access_token"]):
             raise CredentialError(f"{BUNDLE_SECRET}: the {name} entry has no access token")
@@ -290,6 +323,10 @@ class Job:
             grok = self.bundle.get(name)
             if grok:
                 self._file(self.home(name) / "auth.json", {grok["scope"]: grok["entry"]})
+        for name in self.accounts("antigravity", include_first=True):
+            entry = self.bundle.get(name)
+            if entry:
+                self._file(self.home(name) / ANTIGRAVITY_TOKEN, entry["login"])
         for name in self.accounts("claude", include_first=True):
             self.home(name).mkdir(mode=0o700, parents=True, exist_ok=True)
 
@@ -310,12 +347,12 @@ class Job:
         return (self.bundle.get("claude") or {}).get(name, "")
 
     def has(self, provider: str) -> bool:
-        if account_kind(provider) in ("codex", "grok"):
+        if account_kind(provider) in SECRET_KINDS:
             return bool(self.bundle.get(provider))
         return bool(self.claude_token(provider))
 
     def expires_at(self, provider: str) -> float | None:
-        entry = self.bundle.get(provider) if account_kind(provider) != "claude" else None
+        entry = self.bundle.get(provider) if account_kind(provider) in ("codex", "grok") else None
         return entry.get("expires_at") if isinstance(entry, dict) else None
 
     def dispatch_token(self) -> str:
@@ -338,6 +375,8 @@ class Job:
         """The login settings of one CLI: its own folder (and token), nothing of the others'."""
         if account_kind(provider) in ("codex", "grok"):
             return {f"{account_kind(provider).upper()}_HOME": str(self.home(provider))}
+        if account_kind(provider) == "antigravity":
+            return {"HOME": str(self.home(provider)), **ANTIGRAVITY_ENV}
         env = {"CLAUDE_CONFIG_DIR": str(self.home(provider))}
         token = self.claude_token(provider)
         if token:
@@ -609,7 +648,7 @@ def refresh_main(force: list[str] | None = None, owners: list[str] | None = None
         return 2
     problems: list[str] = []
     logins: dict[str, dict | None] = {}
-    for name in [*rotating_accounts(), "claude"]:
+    for name in [*secret_accounts(), "claude"]:
         try:
             logins[name] = _load_source(name)
         except CredentialError as e:
@@ -659,6 +698,16 @@ def refresh_main(force: list[str] | None = None, owners: list[str] | None = None
                             f"({fleet._short(str(e))}); the login is lost, {SEED_HELP} --only {name}")
         logins[name] = new
         lines.append(f"- {name}: refreshed, {_left(expiry(name, new))}")
+    for name in [n for n in secret_accounts() if account_kind(n) == "antigravity"]:
+        login = logins.get(name)
+        if not login:
+            continue
+        try:
+            antigravity_token(login)
+            lines.append(f"- {name}: set up (its refresh token never rotates; each review refreshes its own access token)")
+        except CredentialError as e:
+            problems.append(f"{name}: {e}; {SEED_HELP} --only {name}")
+            logins[name] = None
     claude = logins.get("claude") or {}
     lines.append(f"- claude: {len(claude)} account(s)" if claude else
                  f"- claude: not set up ({SOURCES['claude']} is empty; {SEED_HELP})")
@@ -667,7 +716,7 @@ def refresh_main(force: list[str] | None = None, owners: list[str] | None = None
     out("Logins:\n" + "\n".join(lines))
     if check:
         return 1 if problems else 0
-    further = {n: logins[n] for n in rotating_accounts() if n not in REFRESHERS and logins.get(n)}
+    further = {n: logins[n] for n in secret_accounts() if n not in REFRESHERS and logins.get(n)}
     bundle = make_bundle(logins.get("codex"), logins.get("grok"), claude, dispatch, further)
     if set(bundle) <= {"version", "issued_at", "dispatch_token"}:
         problems.append(f"no provider is set up; {SEED_HELP}")
@@ -744,6 +793,20 @@ def seed_grok(device: bool, binary: str) -> dict:
     return {scope: entry}
 
 
+def seed_antigravity(binary: str, run=subprocess.run) -> dict:
+    """A new Antigravity sign-in of its own, in a throwaway home: the CLI shows a Google sign-in link,
+    and with file token storage it saves the login there instead of in this machine's keyring."""
+    with _scratch_home("codeturtle-antigravity-seed-") as home:
+        env = {**os.environ, "HOME": str(home), **ANTIGRAVITY_ENV}
+        code = run([binary, "-p", "Reply with OK.", "--output-format", "json"], env=env, cwd=str(home)).returncode
+        try:
+            login = json.loads((home / ANTIGRAVITY_TOKEN).read_text())
+        except (OSError, ValueError):
+            raise CredentialError(f"Antigravity wrote no login (it exited {code})") from None
+    antigravity_token(login)
+    return login
+
+
 def seed_claude(ask=getpass.getpass, say=print, confirm=input) -> dict:
     """`claude setup-token` tokens never rotate, so the ones saved on this machine can be shared."""
     from .providers import TOKEN_FILE_RE, claude_token_file
@@ -776,11 +839,12 @@ def seed_main(only: list[str] | None = None, device: bool = False, repo: str = A
               out=print) -> int:
     from . import github
     from .providers import MissingCLI, find_bin
-    names = [n for n in (only or list(SOURCES)) if n]
-    unknown = [n for n in names if n not in SOURCES and n not in rotating_accounts()]
+    # Antigravity is opt-in (`--only antigravity`): most setups don't use it.
+    names = [n for n in (only or ["codex", "grok", "claude"]) if n]
+    unknown = [n for n in names if n not in SOURCES and n not in secret_accounts()]
     if unknown:
         out(f"credentials seed: unknown provider(s) {', '.join(unknown)}; expected {', '.join(SOURCES)}, "
-            f"or a further Codex or Grok account up to {MAX_ACCOUNT} (codex-2, grok-2, ...)")
+            f"or a further Codex, Grok or Antigravity account up to {MAX_ACCOUNT} (codex-2, antigravity-2, ...)")
         return 2
     failed = 0
     for name in names:
@@ -790,6 +854,8 @@ def seed_main(only: list[str] | None = None, device: bool = False, repo: str = A
                 value = seed_codex(device, find_bin("codex"))
             elif account_kind(name) == "grok":
                 value = seed_grok(device, find_bin("grok"))
+            elif account_kind(name) == "antigravity":
+                value = seed_antigravity(find_bin("antigravity"))
             else:
                 value = seed_claude()
                 if not value:

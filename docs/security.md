@@ -85,13 +85,20 @@ A review runs with your AI logins, on GitHub's runners or on your own machines, 
   only `CODEX_HOME`, Grok only `GROK_HOME`, each Claude account only its own token and config folder.
   A host's own logins are never used: those variables are never taken from the runner's environment,
   and without the secret no CLI is started.
-- **Reviews never hold a refresh token.** The shared credentials hold access tokens only, so a review
-  can't rotate (and break) a login. See [Providers and logins](providers.md#provider-logins).
+- **Reviews never hold a rotating refresh token.** For Codex and Grok the shared credentials hold
+  access tokens only, so a review can't rotate (and break) a login. See
+  [Providers and logins](providers.md#provider-logins). Two logins are long-lived on purpose: Claude's
+  `setup-token` token (a year) and, when you add it, Antigravity's Google refresh token (it never
+  rotates, and an access token lasts only an hour, so each review refreshes its own). Anyone who can
+  read a repository's `CODETURTLE_CREDENTIALS` secret can use them until you revoke them.
+- **Antigravity is held to read-only by permission rules.** It has no read-only switch, so every call
+  passes rules that allow reading the review's folder only and deny reading its own login folder,
+  writing, commands, URLs, MCP servers and leaving its sandbox. Headless, anything else is refused.
 - `workflow_dispatch` and `issue_comment` always run the **default branch's** workflow; a
   `pull_request` run uses the PR's copy, and anyone with write access can dispatch from another ref.
   A consumer of the result artifact must therefore verify the run's workflow file (see
   [Result artifact](result-and-callers.md#trusting-the-artifact)).
-- Codex and Grok can still read files elsewhere on the runner in read-only mode. A malicious PR could
+- Codex and Grok can still read files elsewhere on the runner in read-only mode (Antigravity can't). A malicious PR could
   try to make one quote a local file into the review, which is visible only on that private PR. This
   is why trusted authors matter.
 - **GitHub-hosted runners** give each review a fresh machine, discarded after the job: nothing else

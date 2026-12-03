@@ -23,7 +23,9 @@ DEFAULTS: dict = {
     # Providers a step tries first, before the chain above, e.g. {"triage": ["grok"]}. Steps:
     # triage, review, security, merge, verify, followup.
     "step_providers": {},
-    "models": {"codex": "gpt-6-sol", "grok": "grok-4.7", "claude": "claude-opus-5-5"},
+    # Antigravity: a slug from `agy models`; without an effort suffix the step's effort is added
+    # (`gemini-4-neon` -> `gemini-4-neon-high`).
+    "models": {"codex": "gpt-6-sol", "grok": "grok-4.7", "claude": "claude-opus-5-5", "antigravity": "gemini-4-neon"},
     # The merge step only de-duplicates, so it runs at low effort.
     "effort": {"triage": "low", "fast": "low", "normal": "medium", "full": "high", "merge": "low", "verify": "medium"},
     "timeout_minutes": {"triage": 5, "fast": 10, "normal": 20, "full": 40, "merge": 10, "verify": 15},

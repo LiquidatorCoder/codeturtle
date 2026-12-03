@@ -24,7 +24,9 @@ STATUS_COMMAND = {
     "codex": ["login", "status"],
     "claude": ["auth", "status", "--json"],
     "grok": ["models"],  # prints "You are logged in with ..." before the model list
+    "antigravity": ["usage"],  # the quota left: "Gemini Models  Weekly Limit Remaining  98%  ..."
 }
+QUOTA_RE = re.compile(r"limit remaining", re.IGNORECASE)
 TIMEOUT_S = 20
 # The logins come only with the job (CODETURTLE_CREDENTIALS), never from the host.
 SHARED_FIX = {
@@ -119,6 +121,11 @@ def check(provider: str) -> Health:
         if data.get("loggedIn") is False:
             return Health(provider, "logged_out", "claude auth status: not logged in")
     text = f"{out}\n{err}"
+    if cli == "antigravity" and code == 0 and QUOTA_RE.search(out):
+        row = next(line for line in out.splitlines() if QUOTA_RE.search(line))
+        cells = [c.strip() for c in row.split("\t") if c.strip()]
+        quota = f"{cells[0]}: {cells[1].lower()} {cells[2]}" if len(cells) >= 3 else row.strip()
+        return Health(provider, "ok", f"signed in ({quota[:120]})")
     m = SETUP_RE.search(text)
     if m:
         return Health(provider, "logged_out", _first_line(text[m.start():]))
