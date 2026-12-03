@@ -49,7 +49,7 @@ class LoginTests(Base):
         self.assertTrue(providers.known("antigravity*"))
         self.assertEqual(credentials.source_secret("antigravity-3"), "CODETURTLE_ANTIGRAVITY_LOGIN_3")
         self.assertNotIn("antigravity", credentials.rotating_accounts())  # nothing to rotate
-        self.assertNotIn("antigravity", DEFAULTS["providers"])  # opt-in
+        self.assertEqual(DEFAULTS["providers"][0], "antigravity")  # first in the default order
         self.assertEqual(providers.model_for(DEFAULTS["models"], "antigravity-2"), "gemini-4-neon")
 
     def test_login_is_written_privately_where_agy_reads_it(self):

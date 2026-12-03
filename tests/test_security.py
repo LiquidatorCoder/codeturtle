@@ -192,7 +192,7 @@ class ReviewFlowTests(unittest.TestCase):
             m["list_reviews"].return_value = []
             m["post_review"].return_value = {"id": 5, "html_url": "https://example.test/review/5"}
             m["download_snapshot"].side_effect = self.fake_snapshot
-            code = Reviewer(Request("o/r", 1, "dispatch", tier)).run()
+            code = Reviewer(Request("o/r", 1, "dispatch", tier), default_providers=["codex", "grok", "claude"]).run()
             payload = m["post_review"].call_args.args[2] if m["post_review"].called else {"body": "", "comments": []}
         # The review body plus its inline comments: everything the PR shows.
         text = "\n".join([payload["body"], *(c["body"] for c in payload["comments"])])

@@ -1,5 +1,5 @@
 {
-  "providers": ["codex*", "grok*", "claude*"],
+  "providers": ["antigravity", "codex", "grok", "claude", "claude-2"],
   "tiers": {
     "full_paths": ["**/auth/**", "lib/payments/**", "**/migrations/**", ".github/workflows/**"],
     "full_if_lines_over": 600,

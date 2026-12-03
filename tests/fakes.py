@@ -20,6 +20,10 @@ PR_RAW = {"head": {"repo": {"full_name": "o/r"}, "sha": HEAD, "ref": "feat"},
 OK = {"summary": "s", "findings": []}
 
 
+KINDS = ("antigravity", "codex", "grok", "claude")
+ALL = (*KINDS, "claude-2")
+
+
 def api_file(path, added="x = 1", status="modified"):
     """A PR file as the GitHub API returns it."""
     lines = added.splitlines()
@@ -60,8 +64,8 @@ class FakeRun:
     def run(self, files, answer, request=None, providers_ok=("codex", "grok", "claude"), gh=None, **reviewer):
         """`answer(call, provider)` returns the model's JSON or raises. Returns (exit code, posted
         review payload or None, result.json)."""
-        def runner(name):
-            def run(call, model):
+        def runner(kind):
+            def run(call, model, name=kind):
                 self.calls.append({"kind": call.kind, "schema": call.schema, "effort": call.effort,
                                    "read_repo": call.read_repo, "provider": name, "prompt": call.prompt})
                 return answer(call, name)
@@ -72,11 +76,13 @@ class FakeRun:
                         list_reviews=[], compare=None, review_threads=[], resolve_thread=None,
                         reply_to_comment=None)
         defaults.update(gh or {})
-        found = {n: health.Health(n, "ok" if n in providers_ok else "logged_out") for n in ("codex", "grok", "claude")}
+        # Antigravity and Claude 2 (in the default order) are logged out unless a test says otherwise,
+        # so the default chain reviews with Codex, Grok, Claude as before.
+        found = {n: health.Health(n, "ok" if n in providers_ok else "logged_out") for n in ALL}
         names = [n for n in defaults if hasattr(github, n)] + ["edit_comment", "delete_comment", "download_snapshot"]
         with mock.patch.multiple(github, **{n: mock.DEFAULT for n in names}) as m, \
                 mock.patch.object(health, "check_all", return_value=found), \
-                mock.patch.dict(providers.RUNNERS, {n: runner(n) for n in ("codex", "grok", "claude")}, clear=True), \
+                mock.patch.dict(providers.RUNNERS, {n: runner(n) for n in KINDS}, clear=True), \
                 mock.patch.object(review_mod, "log", lambda msg: None):
             for name, value in defaults.items():
                 if name in m:

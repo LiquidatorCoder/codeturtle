@@ -500,7 +500,7 @@ class ReviewerTests(TempHome):
             m["list_comments"].return_value = []
             m["list_reviews"].return_value = []
             m["post_review"].return_value = {"id": 5, "html_url": "https://example.test/review/5"}
-            code = Reviewer(req or Request("o/r", 1, "dispatch")).run()
+            code = Reviewer(req or Request("o/r", 1, "dispatch"), default_providers=["codex", "grok", "claude"]).run()
         return code, m, json.loads(result_path.read_text())
 
     def test_authors_limits_only_the_automatic_review(self):

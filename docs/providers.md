@@ -121,9 +121,9 @@ on.
 
 How reviews use them:
 
-- With the default order (`codex*, grok*, claude*`), every review uses each provider's further
-  accounts right after its first, with the same model. In your own `providers` list, `codex*` means
-  every Codex account and a plain `codex` only the first ([Provider order](configuration.md#provider-order)).
+- The default order (`antigravity, codex, grok, claude, claude-2`) uses the second Claude account
+  only. To use further accounts, name them in your `providers` list: `codex*` means every Codex
+  account and a plain `codex` only the first ([Provider order](configuration.md#provider-order)).
 - Each account runs only with its own login, never with another account's. Without one nothing
   changes. (Token files in `~/.codeturtle` are only something `credentials seed` can offer to share;
   reviews never read them.)
@@ -137,8 +137,9 @@ How reviews use them:
 ## Antigravity
 
 Google's Antigravity CLI (`agy`, which replaced Gemini CLI for Google AI plans) reviews on your Google
-AI subscription. It is opt-in: add it to `providers` (`["antigravity", "claude*"]`, or
-`"antigravity*"` for every account), or ask for it on one review with `/review antigravity`.
+AI subscription. It goes first in the default order; until its login is seeded (below) the health check
+flags it and the review moves on to the next provider. `"antigravity*"` in `providers` uses every
+account, and `/review antigravity` asks for it on one review.
 
 - **Sign in once.** `python3 -m codeturtle credentials seed --only antigravity` runs `agy` in a
   throwaway home with file token storage, so it shows a Google sign-in link, saves the login there

@@ -130,6 +130,14 @@ class ReviewChainTests(unittest.TestCase):
                                         gh=with_config(cfg) if cfg is not None else None, **kw)
         return run, code, result
 
+    def test_default_order_starts_with_antigravity(self):
+        run, code, _ = self.run_review(providers_ok=("antigravity", "codex", "grok", "claude", "claude-2"))
+        self.assertEqual(code, 0)
+        self.assertEqual(run.call("normal")["provider"], "antigravity")
+        # Not signed in yet: flagged by the health check and tried last, so Codex reviews.
+        run, _, _ = self.run_review()
+        self.assertEqual(run.call("normal")["provider"], "codex")
+
     def test_repo_order(self):
         run, code, _ = self.run_review(cfg={"providers": ["claude", "grok"]})
         self.assertEqual(code, 0)
