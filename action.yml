@@ -1,5 +1,5 @@
 name: codeturtle
-description: AI pull request review on any GitHub Actions runner, GitHub-hosted or your own, with your own order of Codex, Grok and Claude.
+description: AI pull request review on any GitHub Actions runner, GitHub-hosted or your own, with your own order of Codex, Grok, Claude and Antigravity.
 author: LiquidatorCoder
 
 inputs:

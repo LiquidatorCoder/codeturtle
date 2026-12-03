@@ -1,4 +1,4 @@
-"""Pinned model CLIs, so a review runs the same Codex, Grok and Claude on every runner host.
+"""Pinned model CLIs, so a review runs the same Codex, Grok, Claude and Antigravity on every runner host.
 
 Each CLI is downloaded once per host from its vendor's release, checked against the SHA-256 pinned
 here, and kept in `<state dir>/tools/<cli>/<version>/` with the files it needs beside it (EXTRAS:
@@ -45,6 +45,11 @@ GROK = "1.0.97"
 GROK_URL = f"https://x.ai/cli/grok-{GROK}-%s"
 CLAUDE = "2.1.333"
 CLAUDE_URL = f"https://downloads.claude.ai/claude-code-releases/{CLAUDE}/%s/claude"
+# Google's Antigravity CLI (`agy`): the URLs and sha512 sums come from its updater's per-platform
+# manifests (antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<platform>.json).
+ANTIGRAVITY = "1.5.23"
+ANTIGRAVITY_URL = (f"https://storage.googleapis.com/antigravity-public/antigravity-cli/"
+                   f"{ANTIGRAVITY}-4790387785728000/%s.tar.gz")
 
 PINS: dict[str, tuple[str, dict[str, Asset]]] = {
     "codex": (CODEX, {
@@ -84,6 +89,16 @@ PINS: dict[str, tuple[str, dict[str, Asset]]] = {
                                 "2c3eba53fb2b0f875026dd952d9128e310239e299a9f6b6576c688f92b6048dd"),
         "linux-arm64-musl": Asset(CLAUDE_URL % "linux-arm64-musl",
                                   "149c8d38dae531bdbd50cc5a7c8c0f7a7e94a823ef49469e20c53e29b045d852"),
+    }),
+    "antigravity": (ANTIGRAVITY, {
+        "darwin-arm64": Asset(ANTIGRAVITY_URL % "darwin-arm/cli_mac_arm64",
+                              "98bd322ad95bb05f874082d401d6948ccc1cf653333b4c3e9e0235f4f51da407", "antigravity"),
+        "darwin-x64": Asset(ANTIGRAVITY_URL % "darwin-x64/cli_mac_x64",
+                            "c71caa59a73d76a3fe06062dfed8ed3772366f76716d70f3933aadc109a7650f", "antigravity"),
+        "linux-x64": Asset(ANTIGRAVITY_URL % "linux-x64/cli_linux_x64",
+                           "c393f8dbcfc97c1b240b7475500ae18779e84036169b388fabd13f19e29f955c", "antigravity"),
+        "linux-arm64": Asset(ANTIGRAVITY_URL % "linux-arm/cli_linux_arm64",
+                             "ddfafac9ff4370d5d47b62ce941c54489c2baa3d9dfce941807abe98102e9bd9", "antigravity"),
     }),
 }
 

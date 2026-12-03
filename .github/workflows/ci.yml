@@ -59,3 +59,14 @@ jobs:
           providers.require_sandbox(tools.ensure("codex"))
           print("Codex's read-only sandbox starts on this runner")
           PY
+
+      - name: Antigravity CLI installs and starts
+        run: |
+          python3 - <<'PY'
+          import subprocess
+          from codeturtle import tools
+          binary = tools.ensure("antigravity")
+          out = subprocess.run([binary, "--help"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+          assert "--input-format" in out.stdout + out.stderr, out.stdout + out.stderr
+          print("Antigravity CLI starts on this runner")
+          PY

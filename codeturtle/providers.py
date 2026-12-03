@@ -67,8 +67,16 @@ ENV_KEEP = {
 # Where each CLI finds its login: set from the job's logins only, never taken from the host's
 # environment. A CLI gets only its own, never another provider's.
 LOGIN_VARS = {"codex": {"CODEX_HOME"}, "grok": {"GROK_HOME"},
-              "claude": {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"}}
-LABELS = {"codex": "Codex", "grok": "Grok", "claude": "Claude"}
+              "claude": {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"},
+              "antigravity": {"HOME", *credentials.ANTIGRAVITY_ENV}}
+LABELS = {"codex": "Codex", "grok": "Grok", "claude": "Claude", "antigravity": "Antigravity"}
+# Antigravity's model slugs name their effort (`gemini-4-neon-high`); a model without one gets the step's.
+EFFORT_SUFFIX_RE = re.compile(r"-(?:low|medium|high|xhigh|max)\Z")
+# What Antigravity may never do in a review: write, run commands, reach the network or MCP servers,
+# or step outside its sandbox. Reads are allowed in the review's folder only (its own login is
+# in its home folder, denied too).
+ANTIGRAVITY_DENY = ["write_file(*)", "command(*)", "read_url(*)", "download_url(*)", "execute_url(*)",
+                    "mcp(*)", "unsandboxed(*)"]
 # A further account of a provider: "claude-2", "codex-3", ... ("claude" is the first one).
 ACCOUNT_RE = credentials.ACCOUNT_RE
 # Claude tokens saved on a machine, which `credentials seed` can share (reviews never read them).
@@ -237,7 +245,7 @@ def check_names(names, where: str) -> list[str]:
     if bad:
         raise ProviderError(f"{where} names unknown provider(s) {', '.join(map(repr, bad))}; "
                             f"known: {', '.join(RUNNERS)}, further accounts such as claude-2 or codex-2, "
-                            "and claude* (codex*, grok*) for every account of one")
+                            "and claude* (codex*, grok*, antigravity*) for every account of one")
     return clean
 
 
@@ -467,7 +475,50 @@ def run_claude(call: Call, model: str, name: str = "claude") -> dict | None:
     return data
 
 
-RUNNERS = {"codex": run_codex, "grok": run_grok, "claude": run_claude}
+def antigravity_settings(call: Call, home: str) -> dict:
+    """This call's permission rules. Headless, anything not allowed is refused, and a refusal ends
+    the turn without an answer; the deny list is there as well in case a default changes."""
+    cwd = os.path.realpath(call.cwd)
+    allow = [f"read_file({cwd}/**)"] if call.read_repo else []
+    deny = [f"read_file({os.path.realpath(home)}/**)", *ANTIGRAVITY_DENY] + ([] if call.read_repo else ["read_file(*)"])
+    return {"permissions": {"allow": allow, "deny": deny}}
+
+
+def run_antigravity(call: Call, model: str, name: str = "antigravity") -> dict | None:
+    """One Antigravity (`agy`) call; `name` picks the account ("antigravity", "antigravity-2", ...).
+    The prompt goes in on stdin as one stream-json message (a review's prompt is too long for an
+    argument on Linux), and the last `result` event carries the structured answer."""
+    who = label(name)
+    require_login(name)
+    schema = (SCHEMA_DIR / f"{call.schema}.schema.json").read_text()
+    slug = model if EFFORT_SUFFIX_RE.search(model) else f"{model}-{call.effort}"
+    home = str(credentials.active().home(name))
+    cmd = [
+        find_bin("antigravity"), "--input-format", "stream-json", "--output-format", "stream-json",
+        "--model", slug, "--json-schema", schema, "--sandbox", "--disable-slash-commands",
+        "--settings", json.dumps(antigravity_settings(call, home)),
+    ]
+    message = json.dumps({"event": "user", "message": {"content": call.prompt}}) + "\n"
+    code, out, err = run_process(cmd, message, call.cwd, call.timeout_s, provider=name)
+    result = None
+    for line in out.splitlines():
+        event = parse_json(line) or {}
+        if event.get("event") == "result" and isinstance(event.get("result"), dict):
+            result = event["result"]
+    if result is None or result.get("status") != "SUCCESS":
+        why = str((result or {}).get("error") or "")
+        check_limit(name, why, tail(err, 4000))
+        classify(name, why, tail(err, 4000))
+        if result is None and code == 0:
+            return None  # nothing usable (e.g. it tried a tool it may not use): counts as unusable output
+        raise ProviderError(f"{who}: {(result or {}).get('status') or f'exited {code}'}: {tail(why) or tail(err)}")
+    data = result.get("structured_output")
+    if not isinstance(data, dict):
+        data = parse_json(str(result.get("response", "")))
+    return data
+
+
+RUNNERS = {"codex": run_codex, "grok": run_grok, "claude": run_claude, "antigravity": run_antigravity}
 PROVIDER_NAME_RE = re.compile(r"[a-z]+(?:-[1-9]\d*|\*)?")
 # The steps a chain can order differently (the config's `step_providers`).
 STEPS = ("triage", "review", "security", "merge", "verify", "followup")

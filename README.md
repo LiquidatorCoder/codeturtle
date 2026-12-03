@@ -146,7 +146,8 @@ Merge the workflow, open a PR, and the review arrives in a few minutes. Step-by-
 | **Security review** | Dedicated pass, domain checks, independent verifier, your own threat model. [More](docs/security.md) |
 | **Provider health** | Every review checks each CLI first and names a broken backup before you need it. [More](docs/providers.md#provider-health) |
 | **Sign in once** | One workflow refreshes your logins and hands every repo access tokens only. [More](docs/providers.md#provider-logins) |
-| **Pinned CLIs** | Downloads SHA-256-pinned Codex, Grok and Claude CLIs per host; nothing to install. [More](docs/providers.md#provider-logins) |
+| **Pinned CLIs** | Downloads SHA-256-pinned Codex, Grok, Claude and Antigravity CLIs per host; nothing to install. [More](docs/providers.md#provider-logins) |
+| **Antigravity** | Optional Google AI subscription reviewer (`agy`), held to read-only by permission rules. [More](docs/providers.md#antigravity) |
 | **More accounts** | Falls back to another Claude, Codex or Grok subscription when one hits its limit. [More](docs/providers.md#more-accounts) |
 | **Any runner** | GitHub-hosted by default; your own Mac or Linux runners (a Mac, WSL2 Ubuntu, a VPS) with one variable. [More](docs/providers.md#runners) |
 | **Fleet auto-update** | Releases are a version bump; every repo's workflow is kept current for you. [More](docs/fleet-and-releases.md) |
