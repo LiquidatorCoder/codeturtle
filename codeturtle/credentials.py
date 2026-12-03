@@ -31,6 +31,7 @@ import datetime as dt
 import getpass
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -53,6 +54,11 @@ WORKFLOW_REF = "main"  # the workflow refuses to run anywhere else
 # and write). Handed out in the bundle so a review can start the `credentials` workflow itself.
 DISPATCH_SECRET = "CODETURTLE_DISPATCH_TOKEN"
 BUNDLE_VERSION = 1
+# A further account of a provider: "codex-2", "grok-3", "claude-2", ... (the bare name is the first).
+ACCOUNT_RE = re.compile(r"(codex|grok|claude)-([2-9]|[1-9]\d+)")
+# Codex and Grok accounts 2.. each have their own login secret (`CODETURTLE_CODEX_LOGIN_2`), which the
+# `credentials` workflow passes by name, up to this account. Claude's tokens share one secret.
+MAX_ACCOUNT = 5
 
 # Codex's own refresh request (codex-rs/login/src/auth/manager.rs).
 CODEX_TOKEN_URL = "https://auth.openai.com/oauth/token"
@@ -76,6 +82,34 @@ NOT_SET = (f"{BUNDLE_ENV} is not set in this job: the workflow passes "
 
 class CredentialError(Exception):
     """A login could not be read, refreshed or saved. Never carries a token."""
+
+
+def account_kind(name: str) -> str:
+    """The provider an account belongs to: "codex" for "codex-2", else the name itself."""
+    m = ACCOUNT_RE.fullmatch(name)
+    return m.group(1) if m else name
+
+
+def account_number(name: str) -> int:
+    m = ACCOUNT_RE.fullmatch(name)
+    return int(m.group(2)) if m else 1
+
+
+def rotating(name: str) -> bool:
+    """A Codex or Grok account the workflow can hold: its refresh token rotates, so only the
+    `credentials` workflow refreshes it, from its own secret."""
+    return account_kind(name) in ("codex", "grok") and account_number(name) <= MAX_ACCOUNT
+
+
+def source_secret(name: str) -> str:
+    """The secret here that holds an account's login: `CODETURTLE_CODEX_LOGIN`, `..._LOGIN_2`, ..."""
+    n = account_number(name)
+    return SOURCES[account_kind(name)] + (f"_{n}" if n > 1 and account_kind(name) != "claude" else "")
+
+
+def rotating_accounts() -> list[str]:
+    """Every Codex and Grok account the workflow can hold, first accounts first."""
+    return [kind if n == 1 else f"{kind}-{n}" for kind in ("codex", "grok") for n in range(1, MAX_ACCOUNT + 1)]
 
 
 def now() -> float:
@@ -121,7 +155,7 @@ def grok_entry(login: dict) -> tuple[str, dict]:
 
 
 def expiry(provider: str, login: dict) -> float | None:
-    if provider == "codex":
+    if account_kind(provider) == "codex":
         return jwt_exp(codex_tokens(login)["access_token"])
     _, entry = grok_entry(login)
     return jwt_exp(entry["key"]) or parse_iso(entry.get("expires_at"))
@@ -130,20 +164,28 @@ def expiry(provider: str, login: dict) -> float | None:
 # ---- the bundle a job gets ------------------------------------------------------------------------
 
 
-def make_bundle(codex: dict | None, grok: dict | None, claude: dict | None, dispatch: str = "") -> dict:
+def _bundle_entry(name: str, login: dict) -> dict:
+    """One Codex or Grok account as a job gets it: the access token, never the refresh token."""
+    if account_kind(name) == "codex":
+        t = codex_tokens(login)
+        return {"id_token": t.get("id_token") or "", "access_token": t["access_token"],
+                "account_id": t.get("account_id") or "", "expires_at": expiry("codex", login)}
+    scope, entry = grok_entry(login)
+    return {"scope": scope, "entry": {k: v for k, v in entry.items() if k != "refresh_token"},
+            "expires_at": expiry("grok", login)}
+
+
+def make_bundle(codex: dict | None, grok: dict | None, claude: dict | None, dispatch: str = "",
+                accounts: dict | None = None) -> dict:
     """What every repository's CODETURTLE_CREDENTIALS holds: access tokens, never a refresh token,
-    and (when set up) the token that lets a review start the `credentials` workflow."""
+    and (when set up) the token that lets a review start the `credentials` workflow. `accounts`:
+    further Codex and Grok logins by name (`codex-2`, `grok-2`, ...), each a top-level entry."""
     bundle: dict = {"version": BUNDLE_VERSION, "issued_at": iso(now())}
     if dispatch.strip():
         bundle["dispatch_token"] = dispatch.strip()
-    if codex:
-        t = codex_tokens(codex)
-        bundle["codex"] = {"id_token": t.get("id_token") or "", "access_token": t["access_token"],
-                           "account_id": t.get("account_id") or "", "expires_at": expiry("codex", codex)}
-    if grok:
-        scope, entry = grok_entry(grok)
-        bundle["grok"] = {"scope": scope, "entry": {k: v for k, v in entry.items() if k != "refresh_token"},
-                          "expires_at": expiry("grok", grok)}
+    for name, login in {"codex": codex, "grok": grok, **(accounts or {})}.items():
+        if login:
+            bundle[name] = _bundle_entry(name, login)
     tokens = {k: v.strip() for k, v in (claude or {}).items() if isinstance(v, str) and v.strip()}
     if tokens:
         bundle["claude"] = tokens
@@ -157,19 +199,20 @@ def parse_bundle(text: str) -> dict:
         raise CredentialError(f"{BUNDLE_SECRET} is not JSON") from None
     if not isinstance(bundle, dict) or bundle.get("version") != BUNDLE_VERSION:
         raise CredentialError(f"{BUNDLE_SECRET} is not a version {BUNDLE_VERSION} credentials bundle")
-    codex, grok, claude = bundle.get("codex"), bundle.get("grok"), bundle.get("claude", {})
-    if "codex" in bundle and not (isinstance(codex, dict) and isinstance(codex.get("access_token"), str)
-                                  and codex["access_token"]):
-        raise CredentialError(f"{BUNDLE_SECRET}: the Codex entry has no access token")
-    if "grok" in bundle and not (isinstance(grok, dict) and isinstance(grok.get("scope"), str)
-                                 and isinstance(grok.get("entry"), dict) and isinstance(grok["entry"].get("key"), str)
-                                 and grok["entry"]["key"]):
-        raise CredentialError(f"{BUNDLE_SECRET}: the Grok entry has no key")
+    claude = bundle.get("claude", {})
+    for name in [k for k in bundle if k in ("codex", "grok") or (ACCOUNT_RE.fullmatch(k) and account_kind(k) != "claude")]:
+        entry = bundle[name]
+        if account_kind(name) == "codex" and not (isinstance(entry, dict) and isinstance(entry.get("access_token"), str)
+                                                  and entry["access_token"]):
+            raise CredentialError(f"{BUNDLE_SECRET}: the {name} entry has no access token")
+        if account_kind(name) == "grok" and not (
+                isinstance(entry, dict) and isinstance(entry.get("scope"), str) and isinstance(entry.get("entry"), dict)
+                and isinstance(entry["entry"].get("key"), str) and entry["entry"]["key"]):
+            raise CredentialError(f"{BUNDLE_SECRET}: the {name} entry has no key")
+        if "expires_at" in entry and not isinstance(entry["expires_at"], (int, float, type(None))):
+            raise CredentialError(f"{BUNDLE_SECRET}: the {name} expiry is not a number")
     if not isinstance(claude, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in claude.items()):
         raise CredentialError(f"{BUNDLE_SECRET}: the Claude entry is not a map of accounts to tokens")
-    for name in ("codex", "grok"):
-        if "expires_at" in (bundle.get(name) or {}) and not isinstance(bundle[name]["expires_at"], (int, float, type(None))):
-            raise CredentialError(f"{BUNDLE_SECRET}: the {name} expiry is not a number")
     token = bundle.get("dispatch_token")
     if token is not None and not (isinstance(token, str) and token.strip() and not any(c.isspace() for c in token.strip())):
         bundle.pop("dispatch_token")  # a broken extra never costs the logins; reviews just can't ask for a refresh
@@ -233,40 +276,46 @@ class Job:
             json.dump(data, fh)
 
     def _write(self) -> None:
-        codex = self.bundle.get("codex")
-        if codex:
-            # No refresh token, and refreshed "now": Codex uses the access token as it is and never
-            # tries to rotate the shared login (it can't: it has nothing to rotate with).
-            self._file(self.home("codex") / "auth.json", {
-                "auth_mode": "chatgpt", "OPENAI_API_KEY": None, "last_refresh": iso(now()),
-                "tokens": {"id_token": codex.get("id_token", ""), "access_token": codex["access_token"],
-                           "refresh_token": "", "account_id": codex.get("account_id", "")},
-            })
-        grok = self.bundle.get("grok")
-        if grok:
-            self._file(self.home("grok") / "auth.json", {grok["scope"]: grok["entry"]})
-        for name in self.claude_accounts(include_first=True):
+        for name in self.accounts("codex", include_first=True):
+            codex = self.bundle.get(name)
+            if codex:
+                # No refresh token, and refreshed "now": Codex uses the access token as it is and never
+                # tries to rotate the shared login (it can't: it has nothing to rotate with).
+                self._file(self.home(name) / "auth.json", {
+                    "auth_mode": "chatgpt", "OPENAI_API_KEY": None, "last_refresh": iso(now()),
+                    "tokens": {"id_token": codex.get("id_token", ""), "access_token": codex["access_token"],
+                               "refresh_token": "", "account_id": codex.get("account_id", "")},
+                })
+        for name in self.accounts("grok", include_first=True):
+            grok = self.bundle.get(name)
+            if grok:
+                self._file(self.home(name) / "auth.json", {grok["scope"]: grok["entry"]})
+        for name in self.accounts("claude", include_first=True):
             self.home(name).mkdir(mode=0o700, parents=True, exist_ok=True)
 
     def home(self, provider: str) -> Path:
         return self.root / provider
 
+    def accounts(self, kind: str, include_first: bool = False) -> list[str]:
+        """The further accounts of `kind` in the bundle (`codex-2`, ...), in number order."""
+        pool = (self.bundle.get("claude") or {}) if kind == "claude" else self.bundle
+        names = [n for n in pool if ACCOUNT_RE.fullmatch(n) and account_kind(n) == kind]
+        names.sort(key=account_number)
+        return ([kind] if include_first else []) + names
+
     def claude_accounts(self, include_first: bool = False) -> list[str]:
-        """The further Claude accounts in the bundle (`claude-2`, ...), in number order."""
-        names = [n for n in (self.bundle.get("claude") or {}) if n.startswith("claude-") and n[7:].isdigit()]
-        names.sort(key=lambda n: int(n[7:]))
-        return (["claude"] if include_first else []) + names
+        return self.accounts("claude", include_first)
 
     def claude_token(self, name: str) -> str:
         return (self.bundle.get("claude") or {}).get(name, "")
 
     def has(self, provider: str) -> bool:
-        if provider == "codex" or provider == "grok":
+        if account_kind(provider) in ("codex", "grok"):
             return bool(self.bundle.get(provider))
         return bool(self.claude_token(provider))
 
     def expires_at(self, provider: str) -> float | None:
-        entry = self.bundle.get(provider)
+        entry = self.bundle.get(provider) if account_kind(provider) != "claude" else None
         return entry.get("expires_at") if isinstance(entry, dict) else None
 
     def dispatch_token(self) -> str:
@@ -287,8 +336,8 @@ class Job:
 
     def env_for(self, provider: str) -> dict:
         """The login settings of one CLI: its own folder (and token), nothing of the others'."""
-        if provider in ("codex", "grok"):
-            return {f"{provider.upper()}_HOME": str(self.home(provider))}
+        if account_kind(provider) in ("codex", "grok"):
+            return {f"{account_kind(provider).upper()}_HOME": str(self.home(provider))}
         env = {"CLAUDE_CONFIG_DIR": str(self.home(provider))}
         token = self.claude_token(provider)
         if token:
@@ -364,7 +413,7 @@ def due_for_request(providers: list[str], job: Job | None = None) -> list[str]:
     job = job or active()
     due = []
     for name in dict.fromkeys(providers):
-        if name not in REFRESHERS or not job.has(name):
+        if account_kind(name) not in REFRESHERS or not job.has(name):
             continue
         exp = job.expires_at(name)
         if exp and exp - now() < REQUEST_BELOW_S:
@@ -525,15 +574,16 @@ def set_secret(repo: str, name: str, value: str) -> None:
 
 
 def _load_source(name: str) -> dict | None:
-    text = os.environ.get(SOURCES[name], "").strip()
+    secret = source_secret(name)
+    text = os.environ.get(secret, "").strip()
     if not text:
         return None
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
-        raise CredentialError(f"the {SOURCES[name]} secret is not JSON; {SEED_HELP}") from None
+        raise CredentialError(f"the {secret} secret is not JSON; {SEED_HELP}") from None
     if not isinstance(data, dict):
-        raise CredentialError(f"the {SOURCES[name]} secret is not a JSON object; {SEED_HELP}")
+        raise CredentialError(f"the {secret} secret is not a JSON object; {SEED_HELP}")
     return data
 
 
@@ -552,13 +602,14 @@ def refresh_main(force: list[str] | None = None, owners: list[str] | None = None
     access tokens. Run by the `credentials` workflow, never by a review."""
     from . import fleet, github
     force = [f for f in (force or []) if f]
-    unknown = [f for f in force if f not in REFRESHERS]
+    unknown = [f for f in force if f not in REFRESHERS and f not in rotating_accounts()]
     if unknown:
-        out(f"credentials: can't force {', '.join(unknown)}; only {', '.join(REFRESHERS)} refresh")
+        out(f"credentials: can't force {', '.join(unknown)}; only {', '.join(REFRESHERS)} refresh "
+            f"(or one account, such as codex-2)")
         return 2
     problems: list[str] = []
     logins: dict[str, dict | None] = {}
-    for name in SOURCES:
+    for name in [*rotating_accounts(), "claude"]:
         try:
             logins[name] = _load_source(name)
         except CredentialError as e:
@@ -567,10 +618,12 @@ def refresh_main(force: list[str] | None = None, owners: list[str] | None = None
     dispatch = os.environ.get(DISPATCH_SECRET, "").strip()
     mask([s for login in logins.values() for s in secret_strings(login)] + ([dispatch] if dispatch else []))
     lines = []
-    for name, refresh in REFRESHERS.items():
+    for name in rotating_accounts():
+        refresh = REFRESHERS[account_kind(name)]
         login = logins[name]
         if not login:
-            lines.append(f"- {name}: not set up ({SOURCES[name]} is empty; {SEED_HELP})")
+            if name in REFRESHERS:  # further accounts are optional: only a missing first one is news
+                lines.append(f"- {name}: not set up ({source_secret(name)} is empty; {SEED_HELP})")
             continue
         try:
             exp = expiry(name, login)
@@ -578,15 +631,16 @@ def refresh_main(force: list[str] | None = None, owners: list[str] | None = None
             problems.append(f"{name}: {e}")
             logins[name] = None
             continue
-        due = name in force or not exp or exp - now() < REFRESH_BELOW_S[name]
+        due = (name in force or account_kind(name) in force or not exp
+               or exp - now() < REFRESH_BELOW_S[account_kind(name)])
         if not due or check:
             lines.append(f"- {name}: {_left(exp)}{' (refresh due)' if due else ''}")
             continue
         try:
             # Prove the login can be saved before spending its refresh token: rewrite it unchanged.
-            set_secret(ACTION_REPO, SOURCES[name], json.dumps(login))
+            set_secret(ACTION_REPO, source_secret(name), json.dumps(login))
         except github.GitHubError as e:
-            problems.append(f"{name}: not refreshed, because {SOURCES[name]} can't be saved "
+            problems.append(f"{name}: not refreshed, because {source_secret(name)} can't be saved "
                             f"({fleet._short(str(e))}); give CODETURTLE_FLEET_TOKEN Secrets read/write")
             lines.append(f"- {name}: refresh SKIPPED, {_left(exp)}")
             continue
@@ -598,10 +652,10 @@ def refresh_main(force: list[str] | None = None, owners: list[str] | None = None
             continue
         mask(secret_strings(new))
         try:
-            set_secret(ACTION_REPO, SOURCES[name], json.dumps(new))
+            set_secret(ACTION_REPO, source_secret(name), json.dumps(new))
         except github.GitHubError as e:
             # The old refresh token is spent and the new one could not be kept: sign in again.
-            problems.append(f"{name}: refreshed, but saving the new login to {SOURCES[name]} failed "
+            problems.append(f"{name}: refreshed, but saving the new login to {source_secret(name)} failed "
                             f"({fleet._short(str(e))}); the login is lost, {SEED_HELP} --only {name}")
         logins[name] = new
         lines.append(f"- {name}: refreshed, {_left(expiry(name, new))}")
@@ -613,7 +667,8 @@ def refresh_main(force: list[str] | None = None, owners: list[str] | None = None
     out("Logins:\n" + "\n".join(lines))
     if check:
         return 1 if problems else 0
-    bundle = make_bundle(logins.get("codex"), logins.get("grok"), claude, dispatch)
+    further = {n: logins[n] for n in rotating_accounts() if n not in REFRESHERS and logins.get(n)}
+    bundle = make_bundle(logins.get("codex"), logins.get("grok"), claude, dispatch, further)
     if set(bundle) <= {"version", "issued_at", "dispatch_token"}:
         problems.append(f"no provider is set up; {SEED_HELP}")
     else:
@@ -691,7 +746,7 @@ def seed_grok(device: bool, binary: str) -> dict:
 
 def seed_claude(ask=getpass.getpass, say=print, confirm=input) -> dict:
     """`claude setup-token` tokens never rotate, so the ones saved on this machine can be shared."""
-    from .providers import ACCOUNT_RE, TOKEN_FILE_RE, claude_token_file
+    from .providers import TOKEN_FILE_RE, claude_token_file
     from . import state_dir
     saved = {}
     if claude_token_file().is_file():
@@ -710,7 +765,7 @@ def seed_claude(ask=getpass.getpass, say=print, confirm=input) -> dict:
         token = ask(f"Claude account {n} token: ").strip()
         if not token:
             return tokens
-        if not (name == "claude" or ACCOUNT_RE.fullmatch(name)) or any(c.isspace() for c in token):
+        if any(c.isspace() for c in token):
             say("That does not look like a token; try again.")
             continue
         tokens[name] = token
@@ -722,25 +777,26 @@ def seed_main(only: list[str] | None = None, device: bool = False, repo: str = A
     from . import github
     from .providers import MissingCLI, find_bin
     names = [n for n in (only or list(SOURCES)) if n]
-    unknown = [n for n in names if n not in SOURCES]
+    unknown = [n for n in names if n not in SOURCES and n not in rotating_accounts()]
     if unknown:
-        out(f"credentials seed: unknown provider(s) {', '.join(unknown)}; expected {', '.join(SOURCES)}")
+        out(f"credentials seed: unknown provider(s) {', '.join(unknown)}; expected {', '.join(SOURCES)}, "
+            f"or a further Codex or Grok account up to {MAX_ACCOUNT} (codex-2, grok-2, ...)")
         return 2
     failed = 0
     for name in names:
         out(f"\n== {name} ==")
         try:
-            if name == "codex":
+            if account_kind(name) == "codex":
                 value = seed_codex(device, find_bin("codex"))
-            elif name == "grok":
+            elif account_kind(name) == "grok":
                 value = seed_grok(device, find_bin("grok"))
             else:
                 value = seed_claude()
                 if not value:
                     out("No Claude token given; skipped.")
                     continue
-            set_secret(repo, SOURCES[name], json.dumps(value))
-            out(f"Saved to the {SOURCES[name]} secret of {repo}.")
+            set_secret(repo, source_secret(name), json.dumps(value))
+            out(f"Saved to the {source_secret(name)} secret of {repo}.")
         except (CredentialError, MissingCLI, github.GitHubError) as e:
             failed += 1
             out(f"{name}: {e}")

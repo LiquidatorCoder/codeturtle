@@ -16,10 +16,10 @@ DEFAULTS: dict = {
     # A `/review` comment or a workflow_dispatch run still reviews any PR.
     "authors": [],
     # Tried in order; the next one is used only when the previous one can't run (usage limit, no
-    # login, ...). `claude*` is every Claude account in the job's logins (`claude`, `claude-2`, ...);
-    # a plain `claude` is the first account only. Without this key the CODETURTLE_PROVIDERS variable
+    # login, ...). `claude*` is every Claude account in the job's logins (`claude`, `claude-2`, ...),
+    # likewise `codex*` and `grok*`; a plain `claude` is the first account only. Without this key the CODETURTLE_PROVIDERS variable
     # (the action's `default-providers`) applies, then this default.
-    "providers": ["codex", "grok", "claude*"],
+    "providers": ["codex*", "grok*", "claude*"],
     # Providers a step tries first, before the chain above, e.g. {"triage": ["grok"]}. Steps:
     # triage, review, security, merge, verify, followup.
     "step_providers": {},

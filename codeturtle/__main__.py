@@ -7,7 +7,7 @@
     python3 -m codeturtle stats --repo owner/name [--prs 50]     # how often findings get addressed
     python3 -m codeturtle fleet [--mode sync|pr|check]          # keep every repo's workflow current
     python3 -m codeturtle release [--dry-run]                    # tag __version__, move the major tag
-    python3 -m codeturtle credentials seed [--only codex,grok,claude] [--device-auth]
+    python3 -m codeturtle credentials seed [--only codex,grok,claude,codex-2,...] [--device-auth]
                                                                   # sign in once for every runner
     python3 -m codeturtle credentials refresh [--force codex,grok] [--check]
                                                                   # the credentials workflow's job
@@ -105,11 +105,11 @@ def main(argv: list[str]) -> int:
     creds = sub.add_parser("credentials", help="provider logins shared by every runner (README, \"Provider logins\")")
     creds_sub = creds.add_subparsers(dest="credentials_command", required=True)
     seed = creds_sub.add_parser("seed", help="sign in once and save the logins as secrets of the codeturtle repo")
-    seed.add_argument("--only", help="comma-separated: codex, grok, claude (default: all three)")
+    seed.add_argument("--only", help="comma-separated: codex, grok, claude, or a further account such as codex-2 (default: the first three)")
     seed.add_argument("--device-auth", action="store_true", help="sign in with a device code (no local browser)")
     seed.add_argument("--repo", default=credentials.ACTION_REPO, help=argparse.SUPPRESS)
     refresh = creds_sub.add_parser("refresh", help="refresh what is due and give every codeturtle repo the access tokens")
-    refresh.add_argument("--force", default="", help="refresh now even if not due: codex, grok or codex,grok")
+    refresh.add_argument("--force", default="", help="refresh now even if not due: codex, grok, or one account such as codex-2")
     refresh.add_argument("--check", action="store_true", help="only report how long each login has left")
     refresh.add_argument("--owner", action="append", help="only this user's or organization's repos")
     refresh.add_argument("--repo", action="append", help="only owner/name; repeat for several")
