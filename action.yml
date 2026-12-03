@@ -1,5 +1,5 @@
 name: codeturtle
-description: AI pull request review on any self-hosted runner (Mac or Linux) (Codex → Grok → Claude on usage limits).
+description: AI pull request review on any GitHub Actions runner, GitHub-hosted or your own (Codex → Grok → Claude on usage limits).
 author: LiquidatorCoder
 
 inputs:
@@ -37,6 +37,53 @@ inputs:
 runs:
   using: composite
   steps:
+    # A GitHub-hosted runner starts empty every job, so the pinned CLIs and the remembered usage
+    # limits (limits.json) are kept in this repository's Actions cache instead. A self-hosted runner
+    # keeps both on disk and skips these steps.
+    - name: Locate codeturtle's state
+      id: state
+      if: runner.environment == 'github-hosted'
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        python3 - >> "$GITHUB_OUTPUT" <<'EOF'
+        from codeturtle import state_dir, tools
+        print(f"tools={tools.tools_dir()}")
+        print(f"tools-key={tools.cache_key()}")
+        print(f"limits={state_dir() / 'limits.json'}")
+        EOF
+    - name: Restore the pinned CLIs
+      id: tools
+      if: runner.environment == 'github-hosted'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.state.outputs.tools }}
+        key: ${{ steps.state.outputs.tools-key }}
+    # Once per pinned version: install every CLI, so the cached copy is complete.
+    - name: Install the pinned CLIs
+      id: install
+      if: runner.environment == 'github-hosted' && steps.tools.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        if python3 -m codeturtle tools; then
+          echo "complete=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning::not every pinned CLI installed; the review installs what it needs, and nothing is cached"
+        fi
+    - name: Cache the pinned CLIs
+      if: steps.install.outputs.complete == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.state.outputs.tools }}
+        key: ${{ steps.state.outputs.tools-key }}
+    - name: Restore remembered usage limits
+      if: runner.environment == 'github-hosted'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.state.outputs.limits }}
+        key: codeturtle-limits-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: codeturtle-limits-
     - name: Review pull request
       shell: bash
       working-directory: ${{ github.action_path }}
@@ -53,6 +100,18 @@ runs:
         # Read and removed from the environment first thing; never passed to a model CLI.
         CODETURTLE_CREDENTIALS: ${{ inputs.credentials }}
       run: python3 -m codeturtle action
+    # Also after a failed review: a review that ran out of providers is the one worth remembering.
+    - name: Check for remembered usage limits
+      id: limits
+      if: always() && runner.environment == 'github-hosted'
+      shell: bash
+      run: if [ -f "${{ steps.state.outputs.limits }}" ]; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
+    - name: Save remembered usage limits
+      if: always() && steps.limits.outputs.found == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.state.outputs.limits }}
+        key: codeturtle-limits-${{ github.run_id }}-${{ github.run_attempt }}
     # The machine-readable result (schema in codeturtle/result.py). Uploaded even when the review
     # failed, so a caller can tell a failed review from a missing one. Never holds a token.
     - name: Upload review result
