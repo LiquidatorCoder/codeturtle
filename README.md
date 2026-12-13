@@ -97,7 +97,7 @@ flowchart LR
    | Reports | blockers, majors | + minors, a few nits | everything worth fixing |
    | Typical time | 1–2 min | 3–5 min | 4–6 min |
 
-2. **Review with a fallback chain.** Codex (`gpt-6-sol`) → Grok (`grok-4.7`) → Claude
+2. **Review with a fallback chain.** Codex (`gpt-6.3-astra`) → Grok (`grok-4.7`) → Claude
    (`claude-opus-5-5`) → an optional second Claude account. Usage limits are remembered and short
    ones are waited out; every switch is shown on the PR.
 3. **Verify before posting.** Blockers, majors and security findings go to a different provider that

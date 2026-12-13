@@ -101,7 +101,7 @@ class ClassifyTests(logins.WithLogins, unittest.TestCase):
         with mock.patch.object(providers, "find_bin", return_value="codex"), \
                 mock.patch.object(providers, "run_process", return_value=(1, capacity, "")):
             with self.assertRaises(providers.TransientError):
-                providers.run_codex(CALL, "gpt-6-sol")
+                providers.run_codex(CALL, "gpt-6.3-astra")
         logged_out = json.dumps({"is_error": True, "result": "Not logged in · Please run /login"})
         overloaded = json.dumps({"is_error": True, "api_error_status": 529, "result": "Overloaded"})
         for out, error in ((logged_out, providers.SetupError), (overloaded, providers.TransientError)):

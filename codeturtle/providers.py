@@ -573,7 +573,7 @@ class Chain:
     limit_notes: list[str] = field(default_factory=list)  # providers that hit a usage limit in this review
     used: list[str] = field(default_factory=list)
     calls: int = 0  # model CLI invocations, every attempt counted
-    on_attempt: callable = None  # (kind, "Codex (gpt-6-sol)") when a provider starts a call
+    on_attempt: callable = None  # (kind, "Codex (gpt-6.3-astra)") when a provider starts a call
     on_limit: callable = None  # ("Codex", reset time or None) when a provider hits its limit
     on_down: callable = None  # ("Claude", reason) when a provider is skipped for another reason
     on_wait: callable = None  # (until) before waiting for a usage limit to reset
