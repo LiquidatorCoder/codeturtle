@@ -132,7 +132,7 @@ How reviews use them:
 - Verification treats every account of a provider as one provider: a finding written by Claude is
   re-checked by another provider first.
 - To place an account elsewhere in the order, or give it its own model, name it in `providers` and
-  `models` (`["claude", "codex", "claude-2"]`, `"models": {"codex-2": "gpt-6-sol"}`).
+  `models` (`["claude", "codex", "claude-2"]`, `"models": {"codex-2": "gpt-6.3-astra"}`).
 
 ## Antigravity
 

@@ -89,7 +89,7 @@ can also set a minimum tier (see [Result artifact and callers](result-and-caller
 ```mermaid
 flowchart LR
     AG["Antigravity<br/><code>gemini-4-neon</code>"] -- "usage limit, not logged in,<br/>or temporary errors after 2 retries" --> CX
-    CX["Codex<br/><code>gpt-6-sol</code>"] -- "usage limit, not logged in,<br/>or temporary errors after 2 retries" --> GK["Grok<br/><code>grok-4.7</code>"]
+    CX["Codex<br/><code>gpt-6.3-astra</code>"] -- "usage limit, not logged in,<br/>or temporary errors after 2 retries" --> GK["Grok<br/><code>grok-4.7</code>"]
     GK -- same --> CL["Claude<br/><code>claude-opus-5-5</code>"]
     CL -- "usage limit" --> CL2["Claude 2<br/>(second account)"]
 ```
