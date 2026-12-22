@@ -90,7 +90,7 @@ can also set a minimum tier (see [Result artifact and callers](result-and-caller
 flowchart LR
     AG["Antigravity<br/><code>gemini-4-neon</code>"] -- "usage limit, not logged in,<br/>or temporary errors after 2 retries" --> CX
     CX["Codex<br/><code>gpt-6.3-astra</code>"] -- "usage limit, not logged in,<br/>or temporary errors after 2 retries" --> GK["Grok<br/><code>grok-4.7</code>"]
-    GK -- same --> CL["Claude<br/><code>claude-opus-5-5</code>"]
+    GK -- same --> CL["Claude<br/><code>claude-opus-5-6</code>"]
     CL -- "usage limit" --> CL2["Claude 2<br/>(second account)"]
 ```
 
@@ -117,7 +117,7 @@ refute it.
 
 The same call verifies the security candidates. Minors and nits are posted as written. The review
 shows a line such as
-`Verified by Claude (claude-opus-5-5): 3 blocker and major findings · 2 confirmed · 1 dropped`.
+`Verified by Claude (claude-opus-5-6): 3 blocker and major findings · 2 confirmed · 1 dropped`.
 
 ## Follow-up reviews
 

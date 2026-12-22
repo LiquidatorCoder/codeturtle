@@ -106,7 +106,7 @@ class Report:
     rejected: int = 0  # dropped
     unchecked: int = 0  # posted as written: no verdict, or the verifier could not run
     leads: list[dict] = field(default_factory=list)  # needs_validation: listed, not posted as findings
-    provider: str | None = None  # who verified, e.g. "Claude (claude-opus-5-5)"
+    provider: str | None = None  # who verified, e.g. "Claude (claude-opus-5-6)"
     same_provider: bool = False  # no other provider was available
     notes: list[str] = field(default_factory=list)  # e.g. the verifier could not run
 
