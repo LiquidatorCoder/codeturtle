@@ -108,7 +108,7 @@ class ClassifyTests(logins.WithLogins, unittest.TestCase):
             with mock.patch.object(providers, "find_bin", return_value="claude"), \
                     mock.patch.object(providers, "run_process", return_value=(1, out, "")):
                 with self.assertRaises(error):
-                    providers.run_claude(CALL, "claude-opus-5-5")
+                    providers.run_claude(CALL, "claude-opus-5-6")
 
     def test_limit_carries_its_reset_time(self):
         with self.assertRaises(providers.LimitHit) as ctx:

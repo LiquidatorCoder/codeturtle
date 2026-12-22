@@ -43,7 +43,7 @@ CODEX = "0.173.0"
 CODEX_URL = f"https://github.com/openai/codex/releases/download/rust-v{CODEX}/codex-%s.tar.gz"
 GROK = "1.0.97"
 GROK_URL = f"https://x.ai/cli/grok-{GROK}-%s"
-CLAUDE = "2.1.333"
+CLAUDE = "2.1.355"
 CLAUDE_URL = f"https://downloads.claude.ai/claude-code-releases/{CLAUDE}/%s/claude"
 # Google's Antigravity CLI (`agy`): the URLs and sha512 sums come from its updater's per-platform
 # manifests (antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<platform>.json).
@@ -78,17 +78,17 @@ PINS: dict[str, tuple[str, dict[str, Asset]]] = {
     }),
     "claude": (CLAUDE, {
         "darwin-arm64": Asset(CLAUDE_URL % "darwin-arm64",
-                              "f6e6e83714cb7d73c65e2235e1df6a008f44e4668b3cfecc1dea9631c8159d12"),
+                              "6242fc4c883d615fa49ad051efe64b5879bc8d580252cf5e85ebb6860ee64853"),
         "darwin-x64": Asset(CLAUDE_URL % "darwin-x64",
-                            "af29ea4396d01a149c6ac30353f7921a6768615c9193f0ece89cf43238334d0b"),
+                            "fe99e8b15d56c7411accf28e98ad0d72975520690b4f609ff44e0438d7347ec9"),
         "linux-x64": Asset(CLAUDE_URL % "linux-x64",
-                           "d8b4eb85b7df544a72d690779048ec5eff60c1475f00cdd4f73d0c473634967b"),
+                           "74c5538dddbdbacc701f55ada9b49f5b28790929678fcefe7e2e0c0331e48eb2"),
         "linux-arm64": Asset(CLAUDE_URL % "linux-arm64",
-                             "98fbb6645712107686cffc5813b1cf9048611ebf5b7dcc2fe843cebf95ff75b2"),
+                             "9122e782be1afe2477fc686d38ef821670a92d5a9ae1b7a24835bf924b4d9947"),
         "linux-x64-musl": Asset(CLAUDE_URL % "linux-x64-musl",
-                                "2c3eba53fb2b0f875026dd952d9128e310239e299a9f6b6576c688f92b6048dd"),
+                                "9379e8d2af9f9c0f5ee053d18facf0b6eac6b230fbf2333a519a030e4aff2b18"),
         "linux-arm64-musl": Asset(CLAUDE_URL % "linux-arm64-musl",
-                                  "149c8d38dae531bdbd50cc5a7c8c0f7a7e94a823ef49469e20c53e29b045d852"),
+                                  "5e2998af7aca24fd14b62700389a056dcced847ebafc610a09e73c5002436b1c"),
     }),
     "antigravity": (ANTIGRAVITY, {
         "darwin-arm64": Asset(ANTIGRAVITY_URL % "darwin-arm/cli_mac_arm64",

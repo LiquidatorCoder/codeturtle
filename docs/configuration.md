@@ -34,7 +34,7 @@ default list (they are not appended).
 | `authors` | `[]` (everyone; otherwise only these GitHub logins' PRs get the automatic review of a customized workflow with a `pull_request` trigger — `/review` and dispatched runs still review any PR) |
 | `providers` | `["antigravity", "codex", "grok", "claude", "claude-2"]` (see [Provider order](#provider-order)) |
 | `step_providers` | `{}` (providers a step tries first, e.g. `{"triage": ["grok"]}`) |
-| `models` | `codex: gpt-6.3-astra`, `grok: grok-4.7`, `claude: claude-opus-5-5`, `antigravity: gemini-4-neon` ([effort added](providers.md#antigravity)) |
+| `models` | `codex: gpt-6.3-astra`, `grok: grok-4.7`, `claude: claude-opus-5-6`, `antigravity: gemini-4-neon` ([effort added](providers.md#antigravity)) |
 | `effort` | triage `low`, fast `low`, normal `medium`, full `high`, merge `low`, verify `medium` |
 | `verify.severities` | `["blocker", "major"]` (re-checked before posting; `[]` posts everything as written) |
 | `verify.different_provider` | `true` (verify on a provider other than the one that wrote the findings) |
