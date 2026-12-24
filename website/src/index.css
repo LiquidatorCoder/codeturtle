@@ -1,0 +1,146 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-canvas: #080A09;
+  --color-surface: #0E1210;
+  --color-surface-2: #141A17;
+  --color-surface-3: #1B231F;
+  --color-bone: #F4F3EE;
+  --color-muted: #9EA7A2;
+  --color-dim: #6C7670;
+  --color-emerald-shell: #10B981;
+  --color-emerald-bright: #34D399;
+}
+
+:root {
+  color-scheme: dark;
+  --bg-canvas: #080A09;
+  --bg-surface: #0E1210;
+  --bg-surface-2: #141A17;
+  --border-subtle: rgba(244, 243, 238, 0.08);
+  --border-strong: rgba(244, 243, 238, 0.16);
+  --text-primary: #F4F3EE;
+  --text-secondary: #9EA7A2;
+  --text-muted: #6C7670;
+  --accent: #10B981;
+  --accent-bright: #34D399;
+  --accent-dim: rgba(16, 185, 129, 0.12);
+  --accent-border: rgba(16, 185, 129, 0.30);
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  scroll-behavior: smooth;
+  scroll-padding-top: 5.5rem;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  overflow-x: clip;
+  min-height: 100dvh;
+}
+
+h1, h2, h3, h4 {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+/* Layered dark surface with hairline edge */
+.surface-card {
+  background-color: var(--bg-surface);
+  box-shadow:
+    0 0 0 1px rgba(244, 243, 238, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.4),
+    0 12px 32px -12px rgba(0, 0, 0, 0.55);
+}
+
+.surface-elevated {
+  background-color: var(--bg-surface-2);
+  box-shadow:
+    0 0 0 1px rgba(244, 243, 238, 0.11),
+    0 1px 0 0 rgba(255, 255, 255, 0.04) inset,
+    0 16px 40px -12px rgba(0, 0, 0, 0.65);
+}
+
+/* Pure-white 1px image outline for dark mode depth */
+.img-frame {
+  outline: 1px solid rgba(255, 255, 255, 0.1);
+  outline-offset: -1px;
+}
+
+/* Restrained architectural grid texture */
+.bg-grid-subtle {
+  background-image:
+    linear-gradient(to right, rgba(244, 243, 238, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(244, 243, 238, 0.03) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+/* Tactile press utility */
+.pressable {
+  transition-property: transform, background-color, border-color, color, opacity;
+  transition-duration: 160ms;
+  transition-timing-function: var(--ease-out);
+}
+
+.pressable:active {
+  transform: scale(0.96);
+}
+
+/* Custom scrollbar for code blocks and sidebars */
+.thin-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(244, 243, 238, 0.16) transparent;
+}
+
+.thin-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.thin-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.thin-scrollbar::-webkit-scrollbar-thumb {
+  background-color: rgba(244, 243, 238, 0.16);
+  border-radius: 9999px;
+}
+
+/* Focus ring */
+:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
