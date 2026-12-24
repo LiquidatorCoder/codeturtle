@@ -30,7 +30,7 @@ const CELL = 11.5, cells = [];
   });
 }
 const shell = $('#shell'), tilt = $('#tilt'), dots = $$('#dots i');
-let clock = still ? END + 9 : -.7, shown = null, bits = [], runs = 0;
+let clock = still ? END + 9 : -.7, shown = null, bits = [], before = -1;
 const pointer = { x: -999, y: -999 };
 
 function caption(k) {
@@ -40,7 +40,7 @@ function caption(k) {
   $('#step').textContent = s ? s.step : 'Review posted';
   $('#note').textContent = s ? s.note : 'Comments only, so merging stays your call.';
   dots.forEach((d, i) => d.style.backgroundColor = i <= k || k < 0 ? `hsl(${STAGES[i].hue} 88% 58%)` : '');
-  $('#runlabel').textContent = s ? 'Reviewing' : 'Watch it again';
+  $('#runlabel').textContent = s ? 'Start over' : 'Watch it again';
 }
 function spray(x, y, hue, n, force) {
   for (let i = 0; i < n; i++) {
@@ -62,7 +62,7 @@ loop(shell, (g, w, h, t, dt) => {
   if (s && p > 0) {
     for (const part of s.parts) {
       const mine = cells.filter(c => c.part === part), low = Math.max(...mine.map(c => c.y)), high = Math.min(...mine.map(c => c.y));
-      const x = mine.reduce((n, c) => n + c.x, 0) / mine.length, y = mix(low, high, clamp(p)), r = s.parts.length > 1 ? 105 : 165;
+      const x = mine.reduce((n, c) => n + c.x, 0) / mine.length, y = mix(low, high, clamp(p)), r = s.parts.length > 1 || part === 7 ? 104 : 165;
       const glow = g.createRadialGradient(x, y, 0, x, y, r), a = .34 * clamp(p * 5) * clamp((1.24 - p) * 5);
       glow.addColorStop(0, `hsl(${s.hue} 90% 55% / ${a})`); glow.addColorStop(1, `hsl(${s.hue} 90% 55% / 0)`);
       g.fillStyle = glow; g.fillRect(x - r, y - r, r * 2, r * 2);
@@ -83,7 +83,7 @@ loop(shell, (g, w, h, t, dt) => {
       if (c.part !== part) continue;
       const st = STAGES[c.stage], q = clock < c.stage * GAP ? -1 : ((clock - c.stage * GAP) / SWEEP - c.at) / .2;
       const d = Math.hypot(c.x - pointer.x, c.y - pointer.y), warm = clamp(1 - d / 85);
-      const colored = q >= 1 || (clock < 0 && runs > 0 && (c.y - OY) / BOX > (clock + .55) / .4 + c.r * .1);
+      const colored = q >= 1 || (clock < 0 && (before - c.stage * GAP) / SWEEP - c.at > .2 && (c.y - OY) / BOX > (clock + .55) / .4 + c.r * .1);
       if (q > 0 && q < 1) { loose.push([c, q, st]); continue; }
       g.fillStyle = colored ? lit(st.hue, st.spread, c.i, c.j, t) : unlit(c.i, c.j, t, 1.5);
       let z = CELL - 2;
@@ -127,9 +127,9 @@ const toLogo = e => { const r = shell.getBoundingClientRect(); return [OX + (e.c
 shell.addEventListener('pointermove', e => { [pointer.x, pointer.y] = toLogo(e); });
 shell.addEventListener('pointerleave', () => { pointer.x = -999; });
 shell.addEventListener('pointerdown', e => { if (!still) spray(...toLogo(e), Math.random() * 360, 26, 260); });
-$('#run').addEventListener('click', () => {
-  if (still) return;
-  if (clock > END) { runs++; clock = -.55; } // drain first, then fill again
+if (still) $('#run').hidden = true;
+else $('#run').addEventListener('click', () => {
+  if (clock > 0) { before = clock; clock = -.55; } // what is filled drains first, then fills again
   if (matchMedia('(max-width: 820px)').matches) $('.shell').scrollIntoView({ block: 'center', behavior: 'smooth' });
 });
 
@@ -147,7 +147,7 @@ for (const d in DIGITS) DIGITS[d] = DIGITS[d].split(' ');
 const SCENES = {
   // Three meters; the first two drain and hand over.
   fallback(g, w, h, t, amb) {
-    const T = 3, at = t % (T * 3.4), names = ['Codex', 'Grok', 'Claude'], hues = [168, 210, 24];
+    const T = 2.4, at = t % (T * 3.4), names = ['Codex', 'Grok', 'Claude'], hues = [168, 210, 24];
     const left = i => i < 2 ? clamp(1 - (at - i * T) / (T - .35)) : 1 - .35 * clamp((at - 2 * T) / T);
     const now = left(0) > 0 ? 0 : left(1) > 0 ? 1 : 2, size = Math.max(13, w * .029);
     const c = w / COLS, rows = Math.ceil(h / c), tall = 5, top = i => Math.round(rows * (.17 + i * .29));
@@ -215,6 +215,8 @@ return unlit(x, y, amb, .8);
       else for (let k = 0; k < 9; k++) { const b = (q - .6) / .4, a = k / 9 * 6.28; g.fillStyle = `hsl(${10 + k * 5} 95% 62% / ${1 - b})`; g.fillRect((edge + side * b * 5 + Math.cos(a) * b * 6) * c, (y + Math.sin(a) * b * 6 + b * b * 5) * c, c, c); }
     }
     g.globalAlpha = 1;
+    stick(g, word('blocked!', '#5fd4ff'), w * .19, h * .24, h * .2, pop(t % 4.8 - 1.45, 1.3));
+    stick(g, word('nice try!', '#ffd23f'), w * .81, h * .76, h * .2, pop(t % 4.8 - 3.05, 1.3));
   },
   // A turtle carrying its house past four kinds of runner.
   runners(g, w, h, t, amb) {
@@ -277,24 +279,22 @@ return unlit(x, y, amb, .8);
     stick(g, sprites.shield, w * .46 + size * .56, h * .62 + bob * .4, size * .62, { rot: .08 });
   },
 };
-// Cards take turns: one plays a full pass from its resting frame while the rest hold still.
-const REST = { fallback: 4.6, verify: 5.6, followup: 5, security: 0, runners: 1, merge: 4.6 };
-const PASS = { fallback: 10.2, verify: 7.5, followup: 7, security: 4.8, runners: 8, merge: 6.5 };
-const cards = $$('article canvas').map(canvas => ({ canvas, name: canvas.dataset.scene, left: 0, played: 0, seen: false }));
+// Cards take turns: one plays from start to end, and every card rests on its end frame.
+// Pointing at a card gives it the turn at once.
+const PLAY = { fallback: [0, 6], verify: [6.9, 13.1], followup: [6.4, 10.2], security: [0, 4.8], runners: [6.4, 13.2], merge: [0, 4.6] };
+const cards = $$('article canvas').map(canvas => { const [from, to] = PLAY[canvas.dataset.scene]; return { canvas, name: canvas.dataset.scene, from, to, t: to, played: 0, seen: false }; });
 let turn = null;
-const begin = card => { if (turn) turn.next = card; else { turn = card; card.left = PASS[card.name]; card.played = performance.now(); } };
+const begin = card => { if (turn) turn.t = turn.to; turn = card; card.t = card.from; card.played = performance.now(); };
 for (const card of cards) {
   const { canvas, name } = card;
   canvas.setAttribute('aria-hidden', 'true');
-  loop(canvas, (g, w, h, t) => SCENES[name](g, w, h, t, still ? 1 : performance.now() / 1000), still && name === 'security' ? 1.2 : REST[name], dt => {
-    if (turn !== card) return false;
-    card.left -= dt;
-    if (card.left <= 0) { const next = card.next; card.next = turn = null; if (next) begin(next); }
-    return true;
+  loop(canvas, (g, w, h, t) => SCENES[name](g, w, h, t, still ? 1 : performance.now() / 1000), card.to, dt => {
+    if (turn === card && (card.t += dt) >= card.to) { card.t = card.to; turn = null; }
+    return card.t;
   });
   if (still) continue;
-  new IntersectionObserver(([e]) => { card.seen = e.isIntersecting; if (!card.seen && turn === card) turn = null; }, { threshold: .7 }).observe(canvas);
-  canvas.parentElement.addEventListener('pointerenter', () => { if (turn !== card) begin(card); });
+  new IntersectionObserver(([e]) => { card.seen = e.isIntersecting; if (!card.seen && turn === card) { card.t = card.to; turn = null; } }, { threshold: .7 }).observe(canvas);
+  canvas.parentElement.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && turn !== card) begin(card); });
 }
 if (!still) setInterval(() => { if (!turn) { const next = cards.filter(c => c.seen).sort((a, b) => a.played - b.played)[0]; if (next) begin(next); } }, 350);
 loop($('#guard'), (g, w, h, t) => SCENES.guard(g, w, h, t, t), 1);
@@ -314,26 +314,20 @@ for (const [n, lane] of lanes.entries()) {
       g.fillStyle = !on ? unlit(x, y + n * 5, t) : sure || hash(x, y) > .42 ? lit(hue, 28, x, y, t) : unlit(x, y, t, 2);
       g.fillRect(x * c, h - 27 + y * c, c - 1.5, c - 1.5);
     }
+    g.fillStyle = '#d0d0d0';
+    for (let m = 1; m <= 6; m++) g.fillRect(Math.round(col(m)) * c, h - 34, c - 1.5, 4);
     const walking = min < hi && min > 0, step = walking && Math.floor(t * 9) % 2, hop = run - hi, x = col(min) * c + size * .85;
     stick(g, sprites[step ? 'walkB' : 'walkA'], x, h - 27 - size / 2 + 5 - (hop > 0 && hop < .5 ? Math.sin(hop * 6.28) * 9 : step * 2), size);
+    if (hop >= 0) stick(g, word('done!', '#8bef7f'), x - size * 1.45, h * .33, h * .5, pop(hop, 1e6));
   });
 }
 const race = () => { gun = secs() + .15; };
 if (!still) new IntersectionObserver(([e], me) => { if (e.isIntersecting) { race(); me.disconnect(); } }, { threshold: .45 }).observe($('#race'));
 $('#again').addEventListener('click', race);
-if (still) $('#again').remove();
+if (still) $('#again').hidden = true;
 
-/* ---------- PR #17's findings ---------- */
-const FOUND = [
-  ['Malformed bundle entries crash parsing', 'codeturtle/credentials.py, line 137', 'A versioned secret with a nonempty string or list for codex or grok passes the outer JSON check, then .get raises AttributeError. The action fails before it can report the bad login through provider health. Validate each entry’s type before reading its fields.'],
-  ['Remove the login folder when writing it fails', 'codeturtle/credentials.py, line 188', 'If writing a later login fails after an earlier auth.json was created, Job.create raises before cleanup is registered. The partial folder, including an access token, remains on the runner. Remove root if _write raises.'],
-  ['Verify secret write access before rotating a login', 'codeturtle/credentials.py, line 443', 'If the fleet token lacks Secrets write permission, refresh(login) can consume a rotating refresh token before set_secret fails to save its replacement. The stored login then contains a spent token, and later refreshes fail until someone reseeds it. Verify write access to the source secret before calling the provider refresh.'],
-  ['Report an invalid CLI override as an override failure', 'codeturtle/health.py, line 57', 'When CODETURTLE_CODEX_BIN points to a missing executable and pinned mode is enabled, this branch says the pinned install failed and suggests setting an override that is already set. Check for an explicit override first and tell the user to correct or remove its path.'],
-  ['Filesystem errors during CLI installation bypass the health check', 'codeturtle/tools.py, line 175', 'A permission error or full disk while creating the lock, download directory, or executable raises OSError rather than ToolError. find_bin only converts ToolError to MissingCLI, so the review can abort instead of reporting an unavailable provider. Convert installation filesystem errors to ToolError.'],
-  ['Checksum tests bypass the real download hashing code', 'tests/test_tools.py, line 41', 'The download stub writes bytes and returns a precomputed digest, so a broken _download hash calculation would still pass these tests while every fresh CLI install fails its pin check. Mock urlopen and exercise _download’s byte stream and digest calculation.'],
-];
 const art = Object.fromEntries(['bug', 'face', 'blink'].map(n => [n, sprites[n].toDataURL()]));
-$('#findings').innerHTML = FOUND.map(([title, where, text], i) => `<details name="finding"${i ? '' : ' open'}><summary><img src="${art.bug}" alt="">${title}</summary><p>${text}</p><p>Minor, ${where}</p></details>`).join('');
+for (const el of $$('.bug')) el.append(Object.assign(new Image(), { src: art.bug, alt: '' }));
 
 /* ---------- the turtle that peeks, blinks and ducks ---------- */
 for (const el of $$('[data-duck]')) {

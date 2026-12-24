@@ -3,17 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CodeTurtle</title>
-<meta name="claude:search" content="Landing page for CodeTurtle, a pull request reviewer that runs in GitHub Actions on your own Codex, Grok and Claude subscriptions. Dark page with an interactive pixel-grid turtle shell that fills with colour as a review runs, pixel stickers, animated feature cards, a turtle race comparing review tiers, a real review and setup steps.">
+<title>CodeTurtle: code review from the AI you already pay for</title>
 <meta name="description" content="Codex, Grok and Claude review your pull requests inside GitHub Actions, on the subscriptions you already have. Verified findings, follow-ups and a security pass.">
 <meta property="og:title" content="CodeTurtle: code review from the AI you already pay for">
 <meta property="og:description" content="Codex, Grok and Claude review your pull requests inside GitHub Actions, on the subscriptions you already have.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://liquidatorcoder.github.io/codeturtle/">
+<meta property="og:image" content="https://liquidatorcoder.github.io/codeturtle/og.png">
+<meta property="og:image:alt" content="The CodeTurtle logo drawn in coloured pixels, beside the headline: code review from the AI you already pay for">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://liquidatorcoder.github.io/codeturtle/">
 <meta name="theme-color" content="#111111">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Lilita+One&family=Onest:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="style.css">
+<noscript><style>canvas, .dots, #run, .foot, .cmd button, .peek, .turtle { display: none !important; } footer .card { padding-bottom: 56px; }</style></noscript>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -44,7 +50,7 @@
     </div>
   </div>
   <div class="shell">
-    <div class="tilt" id="tilt"><canvas id="shell" role="img" aria-label="The CodeTurtle logo, a turtle seen from above, drawn as a grid of pixels that fill with colour as a review runs"></canvas></div>
+    <div class="tilt" id="tilt"><canvas id="shell" role="img" aria-label="The CodeTurtle logo, a turtle seen from above, drawn as a grid of pixels that fill with colour as a review runs"></canvas><noscript><svg viewBox="132 132 760 760" fill="#6fe36a" role="img" aria-label="The CodeTurtle logo"><use href="#logo"/></svg></noscript></div>
     <div class="status">
       <div class="dots" id="dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
       <p><b id="step">Comments only</b><span id="note">One review is posted. It never blocks a merge.</span></p>
@@ -76,7 +82,7 @@
       <dl><div><dt>Reads</dt><dd>the diff and changed files</dd></div><div><dt>Passes</dt><dd>one</dd></div><div><dt>Reports</dt><dd>minors and a few nits too</dd></div></dl></div>
     <div class="lane" data-min="4" data-max="6" data-hue="312"><h3>Full</h3><canvas></canvas><b>4–6 min</b>
       <dl><div><dt>Reads</dt><dd>the diff and a read-only copy of the repo</dd></div><div><dt>Passes</dt><dd>correctness, security and tests, in parallel</dd></div><div><dt>Reports</dt><dd>everything worth fixing</dd></div></dl></div>
-    <p class="foot"><span>Typical review times.</span><button class="quiet" id="again" type="button">Race again</button></p>
+    <p class="foot"><span>Typical times, one notch a minute.</span><button class="quiet" id="again" type="button">Replay</button></p>
   </div>
 </section>
 
@@ -98,7 +104,14 @@
       </dl>
       <a href="https://github.com/LiquidatorCoder/codeturtle/pull/17">See PR #17 on GitHub</a>
     </div>
-    <div class="findings" id="findings"></div>
+    <div class="findings">
+      <details name="finding" open><summary><span class="bug"></span>Malformed bundle entries crash parsing</summary><p>A versioned secret with a nonempty string or list for codex or grok passes the outer JSON check, then .get raises AttributeError. The action fails before it can report the bad login through provider health. Validate each entry’s type before reading its fields.</p><p>Minor, codeturtle/credentials.py, line 137</p></details>
+      <details name="finding"><summary><span class="bug"></span>Remove the login folder when writing it fails</summary><p>If writing a later login fails after an earlier auth.json was created, Job.create raises before cleanup is registered. The partial folder, including an access token, remains on the runner. Remove root if _write raises.</p><p>Minor, codeturtle/credentials.py, line 188</p></details>
+      <details name="finding"><summary><span class="bug"></span>Verify secret write access before rotating a login</summary><p>If the fleet token lacks Secrets write permission, refresh(login) can consume a rotating refresh token before set_secret fails to save its replacement. The stored login then contains a spent token, and later refreshes fail until someone reseeds it. Verify write access to the source secret before calling the provider refresh.</p><p>Minor, codeturtle/credentials.py, line 443</p></details>
+      <details name="finding"><summary><span class="bug"></span>Report an invalid CLI override as an override failure</summary><p>When CODETURTLE_CODEX_BIN points to a missing executable and pinned mode is enabled, this branch says the pinned install failed and suggests setting an override that is already set. Check for an explicit override first and tell the user to correct or remove its path.</p><p>Minor, codeturtle/health.py, line 57</p></details>
+      <details name="finding"><summary><span class="bug"></span>Filesystem errors during CLI installation bypass the health check</summary><p>A permission error or full disk while creating the lock, download directory, or executable raises OSError rather than ToolError. find_bin only converts ToolError to MissingCLI, so the review can abort instead of reporting an unavailable provider. Convert installation filesystem errors to ToolError.</p><p>Minor, codeturtle/tools.py, line 175</p></details>
+      <details name="finding"><summary><span class="bug"></span>Checksum tests bypass the real download hashing code</summary><p>The download stub writes bytes and returns a precomputed digest, so a broken _download hash calculation would still pass these tests while every fresh CLI install fails its pin check. Mock urlopen and exercise _download’s byte stream and digest calculation.</p><p>Minor, tests/test_tools.py, line 41</p></details>
+    </div>
   </div>
 </section>
 
@@ -111,7 +124,8 @@
     <li><h3>Make your copy</h3><p>Copy CodeTurtle to your account and give it a <code>CODETURTLE_FLEET_TOKEN</code> secret, so it can hand logins to your repositories.</p><a href="https://github.com/LiquidatorCoder/codeturtle/blob/main/docs/fleet-and-releases.md#its-token">What the token needs</a></li>
     <li><h3>Sign in once</h3><p>Run this in your copy. Every repository then gets short-lived access tokens.</p><div class="cmd"><pre tabindex="0"><code>python3 -m codeturtle credentials seed</code></pre><button type="button">Copy</button></div></li>
     <li><h3>Add the workflow</h3><p>Run this in the repository you want reviewed, then merge it to the default branch.</p><div class="cmd"><pre tabindex="0"><code>mkdir -p .github/workflows
-curl -fsSL https://raw.githubusercontent.com/LiquidatorCoder/codeturtle/main/examples/codeturtle.yml \
+curl -fsSL \
+  https://raw.githubusercontent.com/LiquidatorCoder/codeturtle/main/examples/codeturtle.yml \
   -o .github/workflows/codeturtle.yml</code></pre><button type="button">Copy</button></div></li>
     <li><h3>Ask for a review</h3><p>Comment on any pull request. Add <code>fast</code>, <code>normal</code> or <code>full</code> to choose the tier.</p><div class="cmd"><pre tabindex="0"><code>/review</code></pre><button type="button">Copy</button></div></li>
   </ol>

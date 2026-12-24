@@ -199,16 +199,16 @@ function stick(g, img, x, y, h, { rot = 0, sx = 1, sy = 1, alpha = 1 } = {}) {
 }
 // Scale for a sticker that pops in, wobbles, and leaves. Age and life are in seconds.
 function pop(age, life) {
-  if (age < 0 || age > life) return { sx: 0, sy: 0 };
+  if (age < 0 || age > life) return { sx: 0, sy: 0, rot: 0 };
   const s = 1 - Math.exp(-9 * age) * Math.cos(17 * age), out = clamp((life - age) / .16), w = Math.exp(-5 * age) * Math.sin(26 * age) * .22;
   return { sx: s * out * (1 + w), sy: s * out * (1 - w), rot: Math.sin(age * 5) * .08 };
 }
 
-// One loop per canvas, paused off screen. With reduced motion it draws the frame at `rest` seconds.
-function loop(canvas, draw, rest = 0, playing = null) {
-  const g = canvas.getContext('2d'); let w = 0, h = 0, on = false, last = 0, t = playing ? rest : 0, id = 0;
+// One loop per canvas, paused off screen; `clock(dt)` can supply the time. With reduced motion it draws the frame at `rest` seconds.
+function loop(canvas, draw, rest = 0, clock = null) {
+  const g = canvas.getContext('2d'); let w = 0, h = 0, on = false, last = 0, t = clock ? rest : 0, id = 0;
   const paint = dt => { g.setTransform(canvas.width / w, 0, 0, canvas.height / h, 0, 0); g.clearRect(0, 0, w, h); draw(g, w, h, t, dt); };
-  const tick = now => { const dt = Math.min(.05, (now - last) / 1000); last = now; if (!playing || playing(dt)) t += dt; if (w) paint(dt); id = on ? requestAnimationFrame(tick) : 0; };
+  const tick = now => { const dt = Math.min(.05, (now - last) / 1000); last = now; t = clock ? clock(dt) : t + dt; if (w) paint(dt); id = on ? requestAnimationFrame(tick) : 0; };
   new ResizeObserver(() => {
     w = canvas.clientWidth; h = canvas.clientHeight; if (!w || !h) return;
     const d = Math.min(2, devicePixelRatio || 1); canvas.width = w * d; canvas.height = h * d;
