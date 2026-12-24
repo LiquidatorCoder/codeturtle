@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CodeTurtle</title>
+<meta name="claude:search" content="Landing page for CodeTurtle, a pull request reviewer that runs in GitHub Actions on your own Codex, Grok and Claude subscriptions. Dark page with an interactive pixel-grid turtle shell that fills with colour as a review runs, pixel stickers, animated feature cards, a turtle race comparing review tiers, a real review and setup steps.">
+<meta name="description" content="Codex, Grok and Claude review your pull requests inside GitHub Actions, on the subscriptions you already have. Verified findings, follow-ups and a security pass.">
+<meta property="og:title" content="CodeTurtle: code review from the AI you already pay for">
+<meta property="og:description" content="Codex, Grok and Claude review your pull requests inside GitHub Actions, on the subscriptions you already have.">
+<meta name="theme-color" content="#111111">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Lilita+One&family=Onest:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav">
+  <a class="mark" href="#top" aria-label="CodeTurtle, back to top">
+    <svg viewBox="212 222 600 580" aria-hidden="true"><use href="#logo"/></svg>
+  </a>
+  <nav aria-label="Main">
+    <a href="#features">Features</a>
+    <a href="#tiers">Tiers</a>
+    <a href="#example">Example</a>
+    <a href="#setup">Setup</a>
+    <a class="gh" href="https://github.com/LiquidatorCoder/codeturtle">GitHub</a>
+  </nav>
+</header>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><g id="logo"><path d="M376 425Q400 412 418 424Q431 433 431 452V466Q431 482 418 491L318 548Q314 551 318 554L418 610Q431 619 431 635V650Q431 684 398 684Q386 684 376 678L258 609Q232 592 232 564V538Q232 508 258 492Z"/><path d="M472 411A40 40 0 0 1 552 411V692A40 40 0 0 1 472 692Z"/><path d="M648 425Q624 412 606 424Q593 433 593 452V466Q593 482 606 491L706 548Q710 551 706 554L606 610Q593 619 593 635V650Q593 684 626 684Q638 684 648 678L766 609Q792 592 792 564V538Q792 508 766 492Z"/><path d="M285 431V375A58 58 0 0 1 372 323L422 353Z"/><path d="M739 431V375A58 58 0 0 0 652 323L602 353Z"/><path d="M285 671V727A58 58 0 0 0 372 779L422 749Z"/><path d="M739 671V727A58 58 0 0 1 652 779L602 749Z"/><path d="M458 334V292A54 54 0 0 1 566 292V334Q512 296 458 334Z"/></g></defs></svg>
+
+<main id="main">
+<section class="hero" id="top">
+  <div class="pitch">
+    <h1>code review from the ai you already pay&nbsp;for <span class="turtle" data-duck></span></h1>
+    <p>Codex, Grok and Claude review your pull requests inside GitHub Actions, on the subscriptions you already have. No seats and no API bill.</p>
+    <div class="actions">
+      <a class="pill" href="#setup">Set it up</a>
+      <button class="quiet" id="run" type="button"><code>/review</code><span id="runlabel">Watch a review</span></button>
+    </div>
+  </div>
+  <div class="shell">
+    <div class="tilt" id="tilt"><canvas id="shell" role="img" aria-label="The CodeTurtle logo, a turtle seen from above, drawn as a grid of pixels that fill with colour as a review runs"></canvas></div>
+    <div class="status">
+      <div class="dots" id="dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <p><b id="step">Comments only</b><span id="note">One review is posted. It never blocks a merge.</span></p>
+    </div>
+  </div>
+</section>
+
+<section id="features">
+  <h2>fewer findings, truer ones</h2>
+  <div class="grid">
+    <article><canvas data-scene="fallback"></canvas><div><h3>Hits a limit, keeps going</h3><p>When one subscription runs out, the next one takes over. Every switch is shown on the pull request.</p></div></article>
+    <article><canvas data-scene="verify"></canvas><div><h3>A second model argues back</h3><p>Every blocker and major goes to a different provider that tries to refute it. What it can’t confirm is dropped or downgraded.</p></div></article>
+    <article><canvas data-scene="followup"></canvas><div><h3>Remembers the last review</h3><p>The next <code>/review</code> reads only the new commits, says what you fixed, and resolves those threads.</p></div></article>
+    <article><canvas data-scene="security"></canvas><div><h3>Security pass in every tier</h3><p>A dedicated check with rules adapted from Cloudflare’s security-audit skill, plus your own threat model.</p></div></article>
+    <article><canvas data-scene="runners"></canvas><div><h3>Runs on any runner</h3><p>GitHub’s own machines by default, or your Mac and Linux boxes with one variable. The model CLIs install themselves.</p></div></article>
+    <article><canvas data-scene="merge"></canvas><div><h3>Never in the way</h3><p>It posts one comment-only review with inline findings. Merging stays your call.</p></div></article>
+  </div>
+</section>
+
+<section id="tiers">
+  <div class="split">
+    <h2>three speeds, picked for you</h2>
+    <p>Auth, payments, migrations and big diffs go deep. Docs and tests stay light. A triage model can raise the tier but never lower it, and you can always ask for one by name.</p>
+  </div>
+  <div class="race" id="race">
+    <div class="lane" data-min="1" data-max="2" data-hue="46"><h3>Fast</h3><canvas></canvas><b>1–2 min</b>
+      <dl><div><dt>Reads</dt><dd>the diff</dd></div><div><dt>Passes</dt><dd>one</dd></div><div><dt>Reports</dt><dd>blockers and majors</dd></div></dl></div>
+    <div class="lane" data-min="3" data-max="5" data-hue="172"><h3>Normal</h3><canvas></canvas><b>3–5 min</b>
+      <dl><div><dt>Reads</dt><dd>the diff and changed files</dd></div><div><dt>Passes</dt><dd>one</dd></div><div><dt>Reports</dt><dd>minors and a few nits too</dd></div></dl></div>
+    <div class="lane" data-min="4" data-max="6" data-hue="312"><h3>Full</h3><canvas></canvas><b>4–6 min</b>
+      <dl><div><dt>Reads</dt><dd>the diff and a read-only copy of the repo</dd></div><div><dt>Passes</dt><dd>correctness, security and tests, in parallel</dd></div><div><dt>Reports</dt><dd>everything worth fixing</dd></div></dl></div>
+    <p class="foot"><span>Typical review times.</span><button class="quiet" id="again" type="button">Race again</button></p>
+  </div>
+</section>
+
+<section id="example">
+  <div class="split">
+    <h2>six findings from our own pull request</h2>
+    <p>CodeTurtle 1.7.0 reviewed the pull request that added its own shared logins. This is what it left, word for word.</p>
+  </div>
+  <div class="review">
+    <div class="summary">
+      <span class="peek" data-duck></span>
+      <h3>Full review</h3>
+      <p>The PR adds centrally refreshed provider logins and pinned CLI downloads so reviews can run on different hosts.</p>
+      <dl>
+        <div><dt>Tier</dt><dd>Full, because it touches a credentials workflow</dd></div>
+        <div><dt>Reviewed by</dt><dd>Codex and Claude, with Grok at its usage limit</dd></div>
+        <div><dt>Security</dt><dd>0 confirmed, 1 rejected by an independent check</dd></div>
+        <div><dt>Verified</dt><dd>1 blocker or major checked, then downgraded</dd></div>
+      </dl>
+      <a href="https://github.com/LiquidatorCoder/codeturtle/pull/17">See PR #17 on GitHub</a>
+    </div>
+    <div class="findings" id="findings"></div>
+  </div>
+</section>
+
+<section id="setup">
+  <div class="split">
+    <h2>ten minutes, once</h2>
+    <p>You need a private GitHub repository with authors you trust, and a subscription to at least one of Codex, Grok or Claude. After the first, adding a repository is copying one file.</p>
+  </div>
+  <ol class="steps">
+    <li><h3>Make your copy</h3><p>Copy CodeTurtle to your account and give it a <code>CODETURTLE_FLEET_TOKEN</code> secret, so it can hand logins to your repositories.</p><a href="https://github.com/LiquidatorCoder/codeturtle/blob/main/docs/fleet-and-releases.md#its-token">What the token needs</a></li>
+    <li><h3>Sign in once</h3><p>Run this in your copy. Every repository then gets short-lived access tokens.</p><div class="cmd"><pre tabindex="0"><code>python3 -m codeturtle credentials seed</code></pre><button type="button">Copy</button></div></li>
+    <li><h3>Add the workflow</h3><p>Run this in the repository you want reviewed, then merge it to the default branch.</p><div class="cmd"><pre tabindex="0"><code>mkdir -p .github/workflows
+curl -fsSL https://raw.githubusercontent.com/LiquidatorCoder/codeturtle/main/examples/codeturtle.yml \
+  -o .github/workflows/codeturtle.yml</code></pre><button type="button">Copy</button></div></li>
+    <li><h3>Ask for a review</h3><p>Comment on any pull request. Add <code>fast</code>, <code>normal</code> or <code>full</code> to choose the tier.</p><div class="cmd"><pre tabindex="0"><code>/review</code></pre><button type="button">Copy</button></div></li>
+  </ol>
+</section>
+
+<section id="security" class="split">
+  <div><h2>what the models never get</h2><canvas id="guard" aria-hidden="true"></canvas></div>
+  <ul class="never">
+    <li><b>Your GitHub token.</b> It never reaches a model, and anything that looks like a secret is redacted before posting.</li>
+    <li><b>Write access.</b> Codex runs in a read-only sandbox, Claude can only read and search, and Grok stays in plan mode.</li>
+    <li><b>Rules from the pull request.</b> Config and guidelines come from the base branch, so a PR can’t steer its own reviewer.</li>
+    <li><b>Each other’s logins.</b> Each CLI sees only its own, in a private folder that is deleted after the job.</li>
+    <li><a href="https://github.com/LiquidatorCoder/codeturtle/blob/main/docs/security.md">Read the full security model</a></li>
+  </ul>
+</section>
+</main>
+
+<footer>
+  <div class="card">
+    <span class="peek" data-duck></span>
+    <p class="word"><i>&lt;</i> codeturtle <i>&gt;</i></p>
+    <p>Pull request reviews on the subscriptions you already have.</p>
+    <a class="pill" href="https://github.com/LiquidatorCoder/codeturtle">View on GitHub</a>
+    <canvas id="walk" aria-hidden="true"></canvas>
+  </div>
+  <div class="links">
+    <a href="https://github.com/LiquidatorCoder/codeturtle/blob/main/docs/getting-started.md">Getting started</a>
+    <a href="https://github.com/LiquidatorCoder/codeturtle/blob/main/docs/how-it-works.md">How it works</a>
+    <a href="https://github.com/LiquidatorCoder/codeturtle/blob/main/docs/configuration.md">Configuration</a>
+    <a href="https://github.com/LiquidatorCoder/codeturtle/blob/main/docs/providers.md">Providers</a>
+    <a href="https://github.com/LiquidatorCoder/codeturtle/releases">Releases</a>
+  </div>
+</footer>
+
+<script src="pixels.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

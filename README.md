@@ -188,6 +188,9 @@ python3 -m codeturtle review --repo owner/app --pr 58 --dry-run          # revie
 python3 -m codeturtle doctor                                             # check every provider
 ```
 
+The landing page is plain HTML, CSS and JavaScript in [`site/`](site/index.html), with no build step: open
+`site/index.html` in a browser, or serve the folder from any static host.
+
 Releasing is merging a bump of `__version__` in [`codeturtle/__init__.py`](codeturtle/__init__.py);
 see [Fleet and releases](docs/fleet-and-releases.md).
 
