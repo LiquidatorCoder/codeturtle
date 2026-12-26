@@ -1,4 +1,4 @@
-"""codeturtle: AI pull request review with a Codex -> Grok -> Claude fallback chain."""
+"""codeturtle: AI pull request review with a Codex -> Antigravity -> Grok -> Claude fallback chain."""
 
 import os
 from pathlib import Path

@@ -80,7 +80,7 @@ removed once the review is posted, and a machine-readable **`result.json`** for 
 ```mermaid
 flowchart LR
     PR["<code>/review</code> comment<br/>or a dispatch"] --> T["Pick the tier<br/>fast · normal · full"]
-    T --> R["Review<br/>Codex → Grok → Claude"]
+    T --> R["Review<br/>Codex → Antigravity → Grok → Claude"]
     T --> S["Security pass"]
     R --> V["Verify<br/>on a different model"]
     S --> V
@@ -97,8 +97,8 @@ flowchart LR
    | Reports | blockers, majors | + minors, a few nits | everything worth fixing |
    | Typical time | 1–2 min | 3–5 min | 4–6 min |
 
-2. **Review with a fallback chain.** Codex (`gpt-6.3-astra`) → Grok (`grok-4.7`) → Claude
-   (`claude-opus-5-6`) → an optional second Claude account. Usage limits are remembered and short
+2. **Review with a fallback chain.** Codex (`gpt-6.3-astra`) → Antigravity (`gemini-4-neon`) →
+   Grok (`grok-4.7`) → Claude (`claude-opus-5-6`) → an optional second Claude account. Usage limits are remembered and short
    ones are waited out; every switch is shown on the PR.
 3. **Verify before posting.** Blockers, majors and security findings go to a different provider that
    tries to refute them.
@@ -139,7 +139,7 @@ Merge the workflow, open a PR, and the review arrives in a few minutes. Step-by-
 
 | | |
 |---|---|
-| **Fallback chain** | Codex → Grok → Claude by default, in any order you choose, per repo, step or review. Switches on usage limits, missing logins or repeated temporary errors. [More](docs/configuration.md#provider-order) |
+| **Fallback chain** | Codex → Antigravity → Grok → Claude by default, in any order you choose, per repo, step or review. Switches on usage limits, missing logins or repeated temporary errors. [More](docs/configuration.md#provider-order) |
 | **Three tiers** | `fast`, `normal`, `full`, chosen by rules + triage, or forced by a label, comment or input. [More](docs/how-it-works.md#choosing-the-tier) |
 | **Verified findings** | Blockers and majors re-checked by a different provider; unconfirmed ones dropped or downgraded. [More](docs/how-it-works.md#verification) |
 | **Follow-up reviews** | Only the new commits; fixed / still open / new; resolves fixed threads. [More](docs/how-it-works.md#follow-up-reviews) |
