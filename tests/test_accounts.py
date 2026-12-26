@@ -90,7 +90,7 @@ class BundleTests(Base):
         self.assertEqual(providers.expand(["codex*", "grok*", "claude*"]),
                          ["codex", "codex-2", "grok", "grok-2", "claude", "claude-2"])
         # The default names its accounts: a further Codex account stays out until a repo asks for it.
-        self.assertEqual(providers.expand(DEFAULTS["providers"]), ["antigravity", "codex", "grok", "claude", "claude-2"])
+        self.assertEqual(providers.expand(DEFAULTS["providers"]), ["codex", "antigravity", "grok", "claude", "claude-2"])
         self.assertEqual(providers.expand(["grok", "codex-2"]), ["grok", "codex-2"])
 
     def test_an_expiring_further_account_asks_for_a_refresh(self):

@@ -1,9 +1,9 @@
-"""codeturtle: AI pull request review with a Codex -> Grok -> Claude fallback chain."""
+"""codeturtle: AI pull request review with a Codex -> Antigravity -> Grok -> Claude fallback chain."""
 
 import os
 from pathlib import Path
 
-__version__ = "1.13.0"
+__version__ = "1.14.0"
 
 # Version of the machine-readable result (`codeturtle-result-attempt-<n>` artifact); see result.py.
 # New fields are added without bumping it; a bump means an existing field changed meaning.

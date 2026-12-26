@@ -121,7 +121,7 @@ on.
 
 How reviews use them:
 
-- The default order (`antigravity, codex, grok, claude, claude-2`) uses the second Claude account
+- The default order (`codex, antigravity, grok, claude, claude-2`) uses the second Claude account
   only. To use further accounts, name them in your `providers` list: `codex*` means every Codex
   account and a plain `codex` only the first ([Provider order](configuration.md#provider-order)).
 - Each account runs only with its own login, never with another account's. Without one nothing
@@ -137,7 +137,7 @@ How reviews use them:
 ## Antigravity
 
 Google's Antigravity CLI (`agy`, which replaced Gemini CLI for Google AI plans) reviews on your Google
-AI subscription. It goes first in the default order; until its login is seeded (below) the health check
+AI subscription. It goes second in the default order, after Codex; until its login is seeded (below) the health check
 flags it and the review moves on to the next provider. `"antigravity*"` in `providers` uses every
 account, and `/review antigravity` asks for it on one review.
 

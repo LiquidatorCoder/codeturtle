@@ -20,7 +20,7 @@ PR_RAW = {"head": {"repo": {"full_name": "o/r"}, "sha": HEAD, "ref": "feat"},
 OK = {"summary": "s", "findings": []}
 
 
-KINDS = ("antigravity", "codex", "grok", "claude")
+KINDS = ("codex", "antigravity", "grok", "claude")
 ALL = (*KINDS, "claude-2")
 
 
